@@ -95,10 +95,20 @@ Available builds can be found on the [GitHub Releases](https://github.com/mushid
 
 ## Installation
 
-1. Activate your PS5 jailbreak.
-2. Obtain a compatible `XMB5.elf` build.
-3. Load the ELF using your preferred payload loader.
-4. Return to the PS5 Home screen.
+1. Download `XMB5.elf` and the required `XMB5_Waves.zip` from the [GitHub Releases](https://github.com/mushidani/XMB5/releases) page.
+2. Extract the wave archive on your PC.
+3. Activate your PS5 jailbreak and connect to your console using FTP.
+4. Upload the `xmbwaves` folder containing all 25 MP4 files to `/user/data/XMB5/`.
+5. Make sure the files are located in `/user/data/XMB5/xmbwaves/`.
+6. Load `XMB5.elf` using your preferred payload loader.
+7. Return to the PS5 Home screen.
+
+> [!IMPORTANT]
+> All 25 MP4 files (24 monthly day/night waves and the startup intro) are required for XMB5 to launch.
+>
+> If any of these files are missing or invalid, XMB5 will display a notification and will not start.
+>
+> The wave pack only needs to be installed once and can be reused with future XMB5 updates unless otherwise specified.
 
 To restore the original interface, navigate to **PS5 XMB Controls → Return to PS5 Home**.
 
