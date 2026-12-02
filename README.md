@@ -87,8 +87,6 @@ XMB5 is more than a visual theme. It introduces a completely different way to na
 
 **4.03, 6.02, 7.00** and **9.00 to 13.60**
 
-A compatible jailbreak and ELF payload loader are required.
-
 ## Downloads
 
 Available builds can be found on the [GitHub Releases](https://github.com/mushidani/XMB5/releases) page.
