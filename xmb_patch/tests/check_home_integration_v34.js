@@ -15,8 +15,12 @@ const suite = `
   assert(test, 'XMB source did not register in Home');
   assert(!test.enabled(), 'XMB must NOT intercept Sony Home before native layout');
   assert.strictEqual(test.state.stage, 'WAITING_FOR_NATIVE_LAYOUT');
-  assert.strictEqual(test.state.category, 3, 'Game starts selected (index 3 of 4)');
-  assert.deepStrictEqual(test.state.cats.map(c=>c.id),['user','settings','photo','game'],'Music, Network, PlayStation Network, Friends and Video are removed');
+  const baseCategoryIds = ['user','settings','photo','music','video','game'];
+  const categoryIndex = (id) => { const i = test.state.cats.findIndex(c=>c.id===id); assert(i>=0, 'category exists: '+id); return i; };
+  assert.deepStrictEqual(test.state.cats.map(c=>c.id), baseCategoryIds, 'six separate local XMB areas');
+  assert.deepStrictEqual(test.state.cats.map(c=>c.name), ['Users','Settings','Photo','Music','Video','Game']);
+  assert.strictEqual(test.state.category, categoryIndex('game'), 'Game starts selected');
+  assert.strictEqual(test.gameCat(), categoryIndex('game'));
   assert(test.state.cats.every(c=>!!c.asset),'Every category uses a native PNG asset');
   test.seedGames([
     {id:'PPSA01234',experienceName:'Alpha Test',iconPath:{uri:'file:///user/app/PPSA01234/icon.png'}},
@@ -183,37 +187,37 @@ const suite = `
   test.introFinish('test');
   assert(!test.introOn() && test.state.introState === 'done', 'V57: intro gone');
   assert.equal(item.props.onLeftKeyDown(event), false, 'XMB should own directional keys');
-  assert.equal(test.state.category, 2, 'Left moves Game to Photo');
+  assert.equal(test.state.category, categoryIndex('video'), 'Left moves Game to Video');
   assert.equal(lastSfx(),'category','category move plays the PS3 category sound');
   assert.equal(item.props.onRightKeyDown(event), false);
-  assert.equal(test.state.category, 3, 'Right returns to Game');
+  assert.equal(test.state.category, categoryIndex('game'), 'Right returns to Game');
   assert.equal(item.props.onRightKeyDown(event), false);
-  assert.equal(test.state.category, 3, 'Right stops at the last category (Game)');
+  assert.equal(test.state.category, categoryIndex('game'), 'Right stops at the last category (Game)');
   // held key: V83 uses initial 210 ms, then vertical repeat intervals times 0.7
   const realNow = Date.now; let clock = realNow();
   Date.now = () => clock;
   test.state.holdSpeed = 100;   /* the cadence below is the 100 % one; the V38 default is 110 % */
-  const cur0 = test.state.cursor[3];
-  item.props.onDownKeyDown({keyEventType:'Down'}); assert.equal(test.state.cursor[3], cur0+1);
-  clock += 100; item.props.onDownKeyDown({keyEventType:'Repeat'}); assert.equal(test.state.cursor[3], cur0+1, 'no repeat before 210 ms');
-  clock += 115; item.props.onDownKeyDown({keyEventType:'Repeat'}); assert.equal(test.state.cursor[3], cur0+2, 'first repeat at 210 ms');
-  clock += 65; item.props.onDownKeyDown({keyEventType:'Repeat'}); assert.equal(test.state.cursor[3], cur0+2, 'second repeat needs ~74 ms');
-  clock += 15; item.props.onDownKeyDown({keyEventType:'Repeat'}); assert.equal(test.state.cursor[3], cur0+3, 'second repeat at ~74 ms');
-  clock += 40; item.props.onDownKeyDown({keyEventType:'Repeat'}); assert.equal(test.state.cursor[3], cur0+3, 'third repeat needs ~53 ms');
-  clock += 15; item.props.onDownKeyDown({keyEventType:'Repeat'}); assert.equal(test.state.cursor[3], cur0+4, 'third repeat at ~53 ms');
+  const cur0 = test.state.cursor[test.gameCat()];
+  item.props.onDownKeyDown({keyEventType:'Down'}); assert.equal(test.state.cursor[test.gameCat()], cur0+1);
+  clock += 100; item.props.onDownKeyDown({keyEventType:'Repeat'}); assert.equal(test.state.cursor[test.gameCat()], cur0+1, 'no repeat before 210 ms');
+  clock += 115; item.props.onDownKeyDown({keyEventType:'Repeat'}); assert.equal(test.state.cursor[test.gameCat()], cur0+2, 'first repeat at 210 ms');
+  clock += 65; item.props.onDownKeyDown({keyEventType:'Repeat'}); assert.equal(test.state.cursor[test.gameCat()], cur0+2, 'second repeat needs ~74 ms');
+  clock += 15; item.props.onDownKeyDown({keyEventType:'Repeat'}); assert.equal(test.state.cursor[test.gameCat()], cur0+3, 'second repeat at ~74 ms');
+  clock += 40; item.props.onDownKeyDown({keyEventType:'Repeat'}); assert.equal(test.state.cursor[test.gameCat()], cur0+3, 'third repeat needs ~53 ms');
+  clock += 15; item.props.onDownKeyDown({keyEventType:'Repeat'}); assert.equal(test.state.cursor[test.gameCat()], cur0+4, 'third repeat at ~53 ms');
   test.state.holdSpeed = 110;
   item.props.onDownKeyDown({keyEventType:'Up'});
   Date.now = realNow;
-  test.state.cursor[3] = cur0;
+  test.state.cursor[test.gameCat()] = cur0;
   assert(test.state.sfxToken>0,'Tab movement triggers native PCM sound request');
   assert.equal(lastSfx(),'cursor','item move plays the PS3 cursor sound');
 
   // ---- V36: Photo category trimmed (no Search for Media Servers, no Playlists)
-  test.state.category=2;
+  test.state.category = categoryIndex('photo');
   const photoNames = test.items().map(i=>i.name);
   assert(photoNames.length>0 && !photoNames.some(n=>/Media Server|Playlist/i.test(n)), 'Photo trimmed: '+JSON.stringify(photoNames));
-  // ---- V48: Photo holds Photos only (the console's screenshots); Settings holds System Settings, Theme Settings, PS5 XMB Controls
-  assert.deepStrictEqual(photoNames, ['Photos','Video'], 'V78: Gallery = Photos + Video: '+JSON.stringify(photoNames));
+  // Photo owns screenshots; captured videos have their own top-level area.
+  assert.deepStrictEqual(photoNames, ['Photos'], 'Photo contains only its screenshot collection');
   test.photosApply(JSON.stringify([{p:'/user/av_contents/photo/NPXS40087/NPXS40087/014/20261119_133727_00886115.png',t:1},
     {p:'/user/av_contents/photo/NPXS40087/NPXS40087/014/20261118_101010_00000001.png',t:0}]));
   assert.equal(test.items()[0].subtitle, '2 Images');
@@ -226,11 +230,65 @@ const suite = `
   assert.equal(item.props.onRightKeyDown(event), false); assert.equal(test.state.webStack[0].cursor, 1, 'Right = next picture');
   assert.equal(test.state.viewer, true);
   assert.equal(item.props.onBackKeyDown(event), false); assert(!test.state.viewer, 'Circle closes the viewer'); assert.equal(test.state.webStack.length, 1);
-  test.state.webStack = [];
-  test.state.category=1;
+  test.back();
+  assert.equal(test.state.webStack.length, 0);
+  assert.equal(test.selected().name, 'Photos', 'Back retains the Photo folder selection');
+
+  test.move('right');
+  assert.equal(test.state.category, categoryIndex('music'));
+  assert.deepStrictEqual(test.items().map(i=>i.name), ['No music library connected'], 'Music has no inherited demo tracks');
+  assert.equal(test.selected().kind, 'none');
+  let musicLaunches = 0;
+  test.state.onLaunch = () => { musicLaunches++; };
+  test.select();
+  assert.equal(musicLaunches, 0, 'the empty Music state cannot launch anything');
+  assert(!test.state.viewer && !test.state.infoOpen && !test.state.webStack.length);
+  test.state.onLaunch = null;
+
+  test.move('right');
+  assert.equal(test.state.category, categoryIndex('video'));
+  assert.deepStrictEqual(test.items().map(i=>i.name), ['Video'], 'Video owns captured videos only');
+  test.videosApply(JSON.stringify([
+    {i:7,n:'20261119_133727.mp4',s:4096},
+    {i:8,n:'20261118_101010.webm',s:2048}
+  ]));
+  assert.equal(test.selected().subtitle, '2 Videos');
+  test.select();
+  assert.equal(test.state.webStack.length, 1);
+  assert(test.state.webStack[0].videos && !test.state.webStack[0].photos, 'Video frame carries its collection identity');
+  assert.deepStrictEqual(test.items().map(i=>i.kind), ['video','video']);
+  test.select();
+  assert(test.state.viewer, 'confirm opens a captured video');
+  const videoFrame = test.renderForTest();
+  const captures = find(videoFrame, n=>n.type && n.type.name==='VideoWallpaper' && /\\/c\\//.test(n.props.uri||''));
+  assert.equal(captures.length, 1);
+  assert.equal(captures[0].props.uri, 'http://127.0.0.1:4445/c/7.mp4');
+  assert(captures[0].props.sound, 'captured video keeps its own sound');
+  assert(!find(videoFrame, n=>n.type && n.type.name==='VideoWallpaper' && /\\/v\\//.test(n.props.uri||'')).length, 'wave video pauses for the capture viewer');
+  test.move('right');
+  assert.equal(test.selected().vi, 8, 'viewer Right stays inside the video collection');
+  assert.equal(test.state.category, categoryIndex('video'));
+  test.back();
+  assert(!test.state.viewer && test.state.webStack.length===1, 'Back returns to the selected capture');
+  assert.equal(test.selected().vi, 8);
+  test.videosApply(JSON.stringify([{i:8,n:'20261118_101010.webm',s:2048}]));
+  assert.deepStrictEqual(test.items().map(i=>i.vi), [8], 'an open Video folder follows refreshed captures');
+  assert.equal(test.state.webStack[0].cursor, 0, 'a shortened capture list clamps its selection');
+  test.photosApply('[]');
+  assert.deepStrictEqual(test.items().map(i=>i.vi), [8], 'photo refresh does not replace the open Video list');
+  test.videosApply('[]');
+  assert.equal(test.selected().name, 'No videos yet');
+  test.select(); assert(!test.state.viewer, 'empty Video cannot open a viewer');
+  test.back();
+  assert.equal(test.selected().name, 'Video', 'Back retains the Video folder selection');
+  assert.equal(test.selected().subtitle, '0 Videos');
+  test.state.category = categoryIndex('photo');
+  assert.deepStrictEqual(test.items().map(i=>i.name), ['Photos'], 'video refresh never appends a Video item to Photo');
+  assert.equal(test.selected().children[0].name, 'No screenshots yet');
+  test.state.category = categoryIndex('settings');
   assert.deepStrictEqual(test.items().map(i=>i.name), ['System Settings','Theme Settings','PS5 XMB Controls'], 'V48 Settings: '+JSON.stringify(test.items().map(i=>i.name)));
   // ---- V51: Theme Settings > Colour / Day/Night choose the wave (saved settings applied on start)
-  test.state.cursor[1]=1; assert.equal(test.selected().name,'Theme Settings'); test.select();
+  test.state.cursor[categoryIndex('settings')]=1; assert.equal(test.selected().name,'Theme Settings'); test.select();
   test.state.webStack[0].cursor = test.items().findIndex(i=>i.name==='Colour');
   assert.equal(test.selected().value, 'Original'); test.select();
   assert.equal(test.items().length, 13, 'Original + 12 months'); assert.equal(test.items()[0].value, '\u2713');
@@ -245,10 +303,10 @@ const suite = `
   assert.equal(test.waveMonthName().slice(-8), '_Day.mp4'); assert.equal(test.state.animSpeed, 100, 'V61: animation speed fixed at 100 %'); assert.equal(test.state.waveMonth, 0);
   test.state.animSpeed = 115; test.state.waveTime = 'auto'; test.prefsApply('');
   test.state.webStack = [];
-  test.state.category=3;
+  test.state.category = test.gameCat();
 
   // ---- submenu: Right/X enters xmb-web children, Left/Circle leaves; the renderer shows the child column
-  test.state.category=1; test.state.cursor[1]=0;
+  test.state.category = categoryIndex('settings'); test.state.cursor[categoryIndex('settings')]=0;
   // V60: real PS5 values (as /xmb-sys sends them) fill System Settings
   test.state.sys = {name:'PS5-RYZE', lang:18, fw:'13.60', ip:'192.0.2.1', mac:'AA:BB:CC:DD:EE:FF', wifi:false, free:500e9, total:825e9};
   test.sysApply();
@@ -270,29 +328,29 @@ const suite = `
   assert.equal(item.props.onBackKeyDown(event), false);
   assert.equal(test.state.webStack.length, 0, 'Circle leaves the submenu');
   assert.equal(lastSfx(),'cancel','Circle (cancel) plays the PS3 cancel sound');
-  test.state.category=1; test.state.cursor[1]=test.items().length-1;
+  test.state.category = categoryIndex('settings'); test.state.cursor[categoryIndex('settings')]=test.items().length-1;
   assert.equal(test.selected().name, 'PS5 XMB Controls');
 
   const p = req(2).jsx('Tile', { experience: { id:'PPSA22567' }, onItemPress: () => () => { throw Error('Stock title should not launch'); } });
   assert.equal(p.props.onItemPress()(event), true, 'Cross is captured by XMB');
   // V63: the Triangle panel belongs to the Game category only
-  test.state.category=1; test.state.webStack=[]; test.state.infoOpen=false; test.state.optionsOpen=false;
+  test.state.category = categoryIndex('settings'); test.state.webStack=[]; test.state.infoOpen=false; test.state.optionsOpen=false;
   { // V78: every column has Rename Column / Column Icon (the XMB's own columns cannot be deleted or moved)
     assert.equal(item.props.onTriangleKeyDown(event), false);
     assert(test.state.optionsOpen, 'V78: Triangle opens the panel on Settings');
     const names = test.nativeModel().opt[0].items.map(o=>o.n);
     assert.deepEqual(names, ['Rename Column','Column Icon','Move Column Left','Move Column Right'], 'V78/V79: an XMB column: '+names.join(','));
     test.state.optionsCursor = 1; test.move('right'); test.state.optionsSub.cursor = 2; test.select();
-    assert.equal(test.nativeModel().cats[1].asset, 'xmbweb_xmb_icon_psn', 'V78: Column Icon on Settings');
+    assert.equal(test.nativeModel().cats[categoryIndex('settings')].asset, 'xmbweb_xmb_icon_psn', 'V78: Column Icon on Settings');
     assert(test.state.optionsOpen && test.state.optionsSub, 'the icon list stays open');
     test.state.optionsCursor = 0; test.state.optionsSub = null; test.select();
     assert(test.state.kb && test.state.kb.kind === 'renamecol', 'V78: Rename Column on Settings asks for a name');
     test.folderData(JSON.stringify({id:'XMBCB_settings', name:'My Settings', t:1}));
-    assert.equal(test.nativeModel().cats[1].name, 'My Settings', 'V78: Settings renamed');
+    assert.equal(test.nativeModel().cats[categoryIndex('settings')].name, 'My Settings', 'V78: Settings renamed');
     test.state.catOv = {}; test.columnsApply();
-    assert.equal(test.nativeModel().cats[1].name, 'Settings');
+    assert.equal(test.nativeModel().cats[categoryIndex('settings')].name, 'Settings');
     test.state.optionsOpen = false; test.state.optionsSub = null; }
-  test.state.category=3; test.state.cursor[3]=0;
+  test.state.category = test.gameCat(); test.state.cursor[test.gameCat()]=0;
   const firstGame = test.selected().name;
   assert.equal(item.props.onTriangleKeyDown(event), false);
   assert(test.state.optionsOpen, 'Triangle opens PS3-style options');
@@ -353,10 +411,10 @@ const suite = `
     test.capture('View', fv);
     assert(fv.soundEffectsEnabled === false && fv.cursorEndSFXEnabledDirection.length === 0, 'native key sounds off under the XMB');
   }
-  test.state.category=3;
+  test.state.category = test.gameCat();
   assert(portCalls.some(u=>/kind=warm/.test(u)), 'V38: the native audio port is warmed when the XMB is on screen: '+portCalls.join(' '));
   // ---- V61: PS5 XMB Controls = Return to PS5 Home only; every other value fixed (PS3 motion / sounds, 100 %, 0 ms, volume 60)
-  test.state.category=1; test.state.cursor[1]=test.items().length-1; test.state.webStack=[];
+  test.state.category = categoryIndex('settings'); test.state.cursor[categoryIndex('settings')]=test.items().length-1; test.state.webStack=[];
   assert.equal(test.select(), true);
   assert.deepStrictEqual(test.items().map(i=>i.name), ['Return to PS5 Home'], 'V61 PS5 XMB Controls');
   test.state.webStack=[];
@@ -365,11 +423,11 @@ const suite = `
   assert.equal(test.state.waveMonth, 3, 'V61: the wave colour is still saved');
   test.state.waveMonth = 0;
   // ---- V61: Theme Settings = Colour + Day/Night
-  test.state.cursor[1]=test.items().findIndex(i=>i.name==='Theme Settings'); test.select();
+  test.state.cursor[categoryIndex('settings')]=test.items().findIndex(i=>i.name==='Theme Settings'); test.select();
   assert.deepStrictEqual(test.items().map(i=>i.name), ['Colour','Day/Night'], 'V61 Theme Settings');
   test.state.webStack=[];
   // ---- V61: System Settings = PS5 Settings + read-only information
-  test.state.category=1; test.state.cursor[1]=0; test.state.webStack=[];
+  test.state.category = categoryIndex('settings'); test.state.cursor[categoryIndex('settings')]=0; test.state.webStack=[];
   assert.equal(test.selected().name,'System Settings'); test.select();
   const sysKids = test.items();
   assert.equal(sysKids[0].name, 'PS5 Settings'); assert.equal(sysKids[0].page, 'settings');
@@ -379,11 +437,11 @@ const suite = `
   const sBefore = sfxCalls.length; assert.equal(test.select(), true); assert.equal(sfxCalls.length, sBefore, 'V61: X on an information row does nothing');
   test.state.webStack=[];
   // V68: no power items in Users any more (the PS button menu has them)
-  test.state.category=0; test.state.cursor[0]=0;
+  test.state.category = categoryIndex('user'); test.state.cursor[categoryIndex('user')]=0;
   assert(!test.items().some(i=>/Turn Off System|Restart System|Enter Rest Mode/.test(i.name)), 'V68: Users has no power items: '+test.items().map(i=>i.name).join(','));
   // V68: game folders in the Game category
-  test.state.category=3; test.state.webStack=[]; test.state.optionsOpen=false; test.state.optionsSub=null; test.state.infoOpen=false;
-  test.state.folders = []; test.state.cursor[3]=0;
+  test.state.category = test.gameCat(); test.state.webStack=[]; test.state.optionsOpen=false; test.state.optionsSub=null; test.state.infoOpen=false;
+  test.state.folders = []; test.state.cursor[test.gameCat()]=0;
   const g0 = test.items()[0];
   // V69: Add to Folder with no folder made yet: an empty list (no "New Folder" in it)
   item.props.onTriangleKeyDown(event);
@@ -399,7 +457,7 @@ const suite = `
     assert(it[0].kind === 'xmb-folder' && it[0].name === 'Shooters' && it[0].subtitle === '1 item', 'the folder is first: '+JSON.stringify(it[0].name));
     assert.equal(it[0].iconAsset, 'xmbweb_folder_ps3', 'V69: the PS3 folder icon');
     assert(!it.some(i=>i.kind==='game' && i.id===g0.id), 'a game in a folder leaves the list');
-    assert.equal(test.state.cursor[3], 0, 'the focus goes to the new folder'); }
+    assert.equal(test.state.cursor[test.gameCat()], 0, 'the focus goes to the new folder'); }
   test.select();
   assert(test.state.webStack.length === 1 && test.state.webStack[0].fid, 'X opens the folder');
   assert.equal(test.selected().id, g0.id);
@@ -412,7 +470,7 @@ const suite = `
   assert(test.items().some(i=>i.kind==='game' && i.id===g0.id), 'the game is back in the list');
   assert.equal(test.items()[0].subtitle, 'Empty');
   // New Folder (Triangle, top group) -> the PS5 keyboard -> "zt-rename" answer
-  test.state.cursor[3] = 1;
+  test.state.cursor[test.gameCat()] = 1;
   item.props.onTriangleKeyDown(event);
   test.state.optionsCursor = test.nativeModel().opt[0].items.findIndex(o=>o.n==='New Folder');
   test.select();
@@ -421,7 +479,7 @@ const suite = `
   assert(test.state.folders.some(f=>f.name==='RPG'), 'the typed name makes the folder');
   assert.equal(test.folderData(JSON.stringify({id:'ZTFOLDER1', name:'x', t:1})), false, 'ZhiThemes own renames are left alone');
   // Add to Folder > RPG
-  test.state.webStack=[]; const gi = test.items().findIndex(i=>i.kind==='game'); test.state.cursor[3] = gi; const gid = test.items()[gi].id;
+  test.state.webStack=[]; const gi = test.items().findIndex(i=>i.kind==='game'); test.state.cursor[test.gameCat()] = gi; const gid = test.items()[gi].id;
   item.props.onTriangleKeyDown(event);
   test.state.optionsCursor = test.nativeModel().opt[0].items.findIndex(o=>o.n==='Add to Folder');
   test.move('right');
@@ -431,8 +489,8 @@ const suite = `
   assert(test.state.folders.find(f=>f.name==='RPG').ids.indexOf(gid) >= 0, 'Add to Folder puts the game in');
   test.state.folders = []; test.folderCreate; test.state.foldersVer++; 
   // V73: custom columns + Close Application
-  test.state.webStack=[]; test.state.optionsOpen=false; test.state.optionsSub=null; test.state.category=3;
-  { const gi2 = test.items().findIndex(i=>i.kind==='game'); test.state.cursor[3] = gi2; }
+  test.state.webStack=[]; test.state.optionsOpen=false; test.state.optionsSub=null; test.state.category = test.gameCat();
+  { const gi2 = test.items().findIndex(i=>i.kind==='game'); test.state.cursor[test.gameCat()] = gi2; }
   const cg = test.selected(); assert.equal(cg.kind, 'game');
   test.state.running = {id: cg.id};
   item.props.onTriangleKeyDown(event);
@@ -442,9 +500,10 @@ const suite = `
   test.select();
   assert(test.state.kb && test.state.kb.kind === 'newcol', 'New Column asks for a name');
   test.folderData(JSON.stringify({id:'XMBCNEW', name:'Homebrew', t:1}));
-  assert.equal(test.state.cats.length, 5, 'the column is a new category: '+test.state.cats.map(c=>c.name).join(','));
-  assert.equal(test.nativeModel().cats[4].name, 'Homebrew');
-  assert.equal(test.state.category, 3, 'still in Game');
+  const homebrewId = test.state.cats.find(c=>c.name==='Homebrew').id;
+  assert.equal(test.state.cats.length, baseCategoryIds.length+1, 'the column is a new category: '+test.state.cats.map(c=>c.name).join(','));
+  assert.equal(test.nativeModel().cats[categoryIndex(homebrewId)].name, 'Homebrew');
+  assert.equal(test.state.category, categoryIndex('game'), 'still in Game');
   item.props.onTriangleKeyDown(event);
   test.state.optionsCursor = test.nativeModel().opt[0].items.findIndex(o=>o.n==='Move to Column');
   assert(test.state.optionsCursor > 0, 'Move to Column once a column exists');
@@ -452,14 +511,14 @@ const suite = `
   { const sub = test.nativeModel().opt[1].items.map(o=>o.n); assert.deepEqual(sub, ['Homebrew','New Column']); }
   test.state.optionsSub.cursor = 0; test.select();
   assert(!test.items().some(i=>i.id===cg.id), 'the game left the Game list');
-  test.state.category = 4; test.state.cursor[4] = 0;
+  test.state.category = categoryIndex(homebrewId); test.state.cursor[categoryIndex(homebrewId)] = 0;
   assert.equal(test.selected().id, cg.id, 'the game is in the column');
   item.props.onTriangleKeyDown(event);
   { const names = test.nativeModel().opt[0].items.map(o=>o.n);
     assert(['Rename Column','Column Icon','Delete Column','Move to Column','Move Column Left','Close Application','Move App'].every(n=>names.indexOf(n)>=0) && names.indexOf('New Folder')<0 && names.indexOf('Move Column Right')<0, 'column options: '+names.join(',')); }
   test.state.optionsCursor = test.nativeModel().opt[0].items.findIndex(o=>o.n==='Column Icon');
   test.move('right'); test.state.optionsSub.cursor = 2; test.select();
-  assert.equal(test.nativeModel().cats[4].asset, 'xmbweb_xmb_icon_psn', 'Column Icon > PlayStation');
+  assert.equal(test.nativeModel().cats[categoryIndex(homebrewId)].asset, 'xmbweb_xmb_icon_psn', 'Column Icon > PlayStation');
   assert(test.state.optionsOpen && test.state.optionsSub && test.state.optionsSub.kind === 'icons', 'V77: the icon list stays open after a choice');
   assert(test.nativeModel().opt[1].items[2].mark, 'V77: the new icon is marked');
   item.props.onTriangleKeyDown(event);
@@ -468,8 +527,10 @@ const suite = `
   item.props.onTriangleKeyDown(event);
   test.state.optionsCursor = test.nativeModel().opt[0].items.findIndex(o=>o.n==='Move Column Left');
   test.select();
-  assert.deepEqual(test.state.cats.map(c=>c.name).slice(3), ['Homebrew','Game'], 'the column moved left: '+test.state.cats.map(c=>c.name).join(','));
-  assert.equal(test.state.category, 3, 'the focus stays on the column'); assert.equal(test.gameCat(), 4, 'Game is now the 5th category');
+  assert.deepEqual(test.state.cats.map(c=>c.id), baseCategoryIds.slice(0,-1).concat([homebrewId,'game']), 'the column moved before Game');
+  assert.equal(test.state.category, categoryIndex(homebrewId), 'the focus stays on the column');
+  assert.equal(test.gameCat(), categoryIndex('game'), 'Game index follows its stable ID after reorder');
+  assert.equal(test.gameCat(), baseCategoryIds.length, 'Game follows the inserted column');
   assert(test.state.optionsOpen, 'V77: the panel stays open after a column move');
   assert.equal(test.nativeModel().opt[0].items[test.state.optionsCursor].n, 'Move Column Left', 'V77: the cursor stays on the same option');
   item.props.onTriangleKeyDown(event);
@@ -480,18 +541,18 @@ const suite = `
   assert.deepEqual(test.nativeModel().opt[1].items.map(o=>o.n), ['Game','New Column']);
   test.state.optionsSub.cursor = 0; test.select();
   assert.equal(test.items()[0].kind, 'none', 'the column is empty again');
-  test.state.category = 4;
+  test.state.category = test.gameCat();
   assert(test.items().some(i=>i.id===cg.id), 'the game is back in Game');
-  // put it back for the delete test
-  test.state.category = 3;
+  // Return to the same column by ID for the delete test.
+  test.state.category = categoryIndex(homebrewId);
   item.props.onTriangleKeyDown(event);
   test.state.optionsCursor = test.nativeModel().opt[0].items.findIndex(o=>o.n==='Delete Column');
   test.select();
-  assert.equal(test.state.cats.length, 4, 'Delete Column removes the category');
-  assert.equal(test.state.category, 3, 'back to Game'); assert.equal(test.gameCat(), 3);
+  assert.deepEqual(test.state.cats.map(c=>c.id), baseCategoryIds, 'Delete Column restores the six base areas');
+  assert.equal(test.state.category, categoryIndex('game'), 'back to Game'); assert.equal(test.gameCat(), categoryIndex('game'));
   assert(test.items().some(i=>i.id===cg.id), 'its games are back in Game');
   // V74: Move (custom order): Triangle > Move, Down moves the game one place, X ends; Sort By is Custom
-  { const before = test.items().map(i=>i.id||i.fid); const gi3 = test.items().findIndex(i=>i.kind==='game'); test.state.cursor[3] = gi3; const mid = test.items()[gi3].id;
+  { const before = test.items().map(i=>i.id||i.fid); const gi3 = test.items().findIndex(i=>i.kind==='game'); test.state.cursor[test.gameCat()] = gi3; const mid = test.items()[gi3].id;
     item.props.onTriangleKeyDown(event);
     test.state.optionsCursor = test.nativeModel().opt[0].items.findIndex(o=>o.n==='Move App');
     test.select();
@@ -503,7 +564,7 @@ const suite = `
     test.select(); assert(!test.state.moveMode, 'X ends Move');
     test.state.gameSort = 'az'; test.state.order = []; test.items(); }
   // V76: each list has its own sort: Game in Custom, a new column still A to Z (its Sort By shows A to Z)
-  { test.state.webStack=[]; test.state.category=3; test.state.gameSort='custom'; test.items();
+  { test.state.webStack=[]; test.state.category = test.gameCat(); test.state.gameSort='custom'; test.items();
     const gidS = test.items().find(i=>i.kind==='game').id;
     test.columnCreate('Sorted', gidS);
     const ci = test.state.cats.findIndex(c=>c.name==='Sorted'); test.state.category = ci; test.state.cursor[ci] = 0;
@@ -515,25 +576,26 @@ const suite = `
     item.props.onTriangleKeyDown(event);
     const its = test.nativeModel().opt[0].items; assert(its.filter(o=>o.grp).map(o=>o.n).join('|') === 'Rename Column|Column Icon|Move Column Left|Delete Column', 'column group: '+its.map(o=>o.n+(o.grp?'*':'')).join(','));
     item.props.onBackKeyDown(event);
-    test.state.columns = []; test.columnsApply(); test.state.category = 3; test.state.gameSort = 'az'; test.state.order = []; test.items(); }
+    test.state.columns = []; test.columnsApply(); test.state.category = test.gameCat(); test.state.gameSort = 'az'; test.state.order = []; test.items(); }
   // V79: every column moves (Settings one place right, then back); the bar order is kept
-  { test.state.webStack=[]; test.state.category=1; test.state.optionsOpen=false;
+  { test.state.webStack=[]; test.state.category = categoryIndex('settings'); test.state.optionsOpen=false;
     const ids0 = test.nativeModel().cats.map(c=>c.id);
+    const settingsAt = categoryIndex('settings');
     item.props.onTriangleKeyDown(event);
     const names = test.nativeModel().opt[0].items.map(o=>o.n);
     assert.deepEqual(names, ['Rename Column','Column Icon','Move Column Left','Move Column Right'], 'V79: an XMB column moves too: '+names.join(','));
     test.state.optionsCursor = 3; test.select();
     const ids1 = test.nativeModel().cats.map(c=>c.id);
-    assert.equal(ids1[2], ids0[1], 'V79: Settings moved right: '+ids1.join(','));
-    assert.equal(test.state.category, 2, 'V79: the focus stays on Settings');
+    assert.equal(ids1[settingsAt+1], 'settings', 'V79: Settings moved right: '+ids1.join(','));
+    assert.equal(test.state.category, categoryIndex('settings'), 'V79: the focus stays on Settings');
     assert(test.state.optionsOpen, 'the panel stays open');
     assert.equal(test.nativeModel().opt[0].items[test.state.optionsCursor].n, 'Move Column Right');
     test.state.optionsCursor = test.nativeModel().opt[0].items.findIndex(o=>o.n==='Move Column Left'); test.select();
     assert.deepEqual(test.nativeModel().cats.map(c=>c.id), ids0, 'V79: and back');
-    test.state.optionsOpen = false; test.state.barOrder = null; test.columnsApply(); test.state.category = 3; }
+    test.state.optionsOpen = false; test.state.barOrder = null; test.columnsApply(); test.state.category = test.gameCat(); }
   // V79: Custom comes back as you left it: A to Z and back to Custom keeps the custom order
-  { test.state.webStack=[]; test.state.category=3; test.state.gameSort='az'; test.state.order=[]; test.items();
-    const gi = test.items().findIndex(i=>i.kind==='game'); test.state.cursor[3] = gi; const mid = test.items()[gi].id;
+  { test.state.webStack=[]; test.state.category = test.gameCat(); test.state.gameSort='az'; test.state.order=[]; test.items();
+    const gi = test.items().findIndex(i=>i.kind==='game'); test.state.cursor[test.gameCat()] = gi; const mid = test.items()[gi].id;
     item.props.onTriangleKeyDown(event);
     test.state.optionsCursor = test.nativeModel().opt[0].items.findIndex(o=>o.n==='Move App'); test.select();
     test.move('down'); test.select();
@@ -546,7 +608,7 @@ const suite = `
     assert.deepEqual(test.items().map(i=>i.id||i.fid), custom, 'V79: back to Custom brings back the custom order');
     test.state.optionsOpen=false; test.state.optionsSub=null; test.state.gameSort='az'; test.state.order=[]; test.items(); }
   // V74: Folder Icon
-  test.state.folders = []; test.state.cursor[3] = 0; test.folderCreate('Icons');
+  test.state.folders = []; test.state.cursor[test.gameCat()] = 0; test.folderCreate('Icons');
   item.props.onTriangleKeyDown(event);
   test.state.optionsCursor = test.nativeModel().opt[0].items.findIndex(o=>o.n==='Folder Icon');
   test.move('right');
@@ -558,9 +620,9 @@ const suite = `
   test.state.folders = []; test.state.foldersVer++;
 
   test.state.running = null;
-  test.state.category=3;
+  test.state.category = test.gameCat();
   // V36: the explicit way out is Settings > PS5 XMB Controls > Return to PS5 Home (the Game category holds games and apps only)
-  test.state.category=1; test.state.cursor[1]=test.items().length-1;
+  test.state.category = categoryIndex('settings'); test.state.cursor[categoryIndex('settings')]=test.items().length-1;
   assert.equal(test.selected().name,'PS5 XMB Controls');
   assert.equal(test.select(), true);
   assert.equal(test.state.webStack.length, 1);
@@ -570,7 +632,7 @@ const suite = `
   assert(item.props.onBackKeyDown(event)===false && !test.state.confirmExit, 'Circle cancels confirmation and retains XMB');
   const target = globalThis.__theme;
   assert.equal(target.errors, 0, 'No JS errors from Home wrapper');
-  process.stdout.write('PASS: PS5XMB V83.2 xmb-web-exact renderer: 4 categories, native gates, geometry, cadence, submenu, sounds, Circle stays in XMB, explicit return to stock\\n');
+  process.stdout.write('PASS: PS5XMB UI: 6 categories, isolated media, video refresh, empty Music, ID-based column reorder, native gates, geometry, cadence, submenu, sounds, explicit return to stock\\n');
 `;
 // In the upstream fake, req() and module cache are lexical globals.
 process.env.THEME_APP='home';

@@ -1,4 +1,4 @@
-# Building ZhiThemes.elf
+# Building XMB5.elf
 
 ## Layout of the repository
 
@@ -38,13 +38,31 @@ Linux (or WSL2 on Windows), with:
 ./scripts/build_zhithemes.sh
 ```
 
-The output is `release/ZhiThemes.elf`. The first run configures the CMake tree with OnionHEN's `scripts/build.sh --release --configure-only` and then builds only the `zhithemes` target. The script also regenerates the three embedded files from `theme/`:
+The output is `release/XMB5.elf`. The first run configures the CMake tree with OnionHEN's `scripts/build.sh --release --configure-only` and then builds only the `zhithemes` target. The script also regenerates the three embedded files from `theme/`:
 
 - `theme_default_js.hpp` (the stock theme),
 - `theme_web_page.hpp` (the editor),
 - `zt_particle_textures.hpp` (the particle style textures).
 
 Run it again after every change to `theme/`.
+
+### Separately supplied wave pack
+
+The default build embeds all four legacy `PS5XMB_XMBWEB_Wave_*.mp4` files.
+When the external `xmbwaves` pack is supplied separately, use
+`./scripts/build_zhithemes.sh --external-waves-only` (also accepts `--clean`).
+This mode excludes those four MP4s and makes the legacy wallpaper installer
+do nothing. It does not create, overwrite or remove existing waves, wallpaper
+files, or saved settings, and it does not install or validate the external pack.
+The six owner-supplied navigation PCM files, Rodin Regular font and three glow
+PNGs are still required; missing assets remain build errors.
+
+For an already configured local build, generate with
+`python3 xmb_patch/embed_media.py --external-waves-only`, then verify with the
+same command plus `--verify-only` before compiling. The generated assembly,
+`zt_xmb_media_config.hpp` and manifest must agree; mode-specific linker symbols
+also reject a stale assembly/header pairing. Omit the option to restore the
+default embedded-wave build. Generated media files are not committed.
 
 ## Tests (no PS5 needed)
 
@@ -56,6 +74,11 @@ python3 editor_mock_server.py editor.html theme.js 4444   # then open http://loc
 ```
 
 The harness prints what the theme applied and `"errors": 0` when nothing failed.
+
+From the repository root, `python3 xmb_patch/tests/test_external_waves_only.py`
+checks both asset-installation modes and stale-output detection using a host
+C++ compiler and the ten required local non-video assets. It performs no device
+operations and writes no replacement media.
 
 ## Versions
 

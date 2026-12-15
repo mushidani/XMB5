@@ -1,5 +1,14 @@
 <h1 align="center">XMB5</h1>
 
+## Nick's development fork
+
+This is a modified version of [mushidani's XMB5](https://github.com/mushidani/XMB5), based on [ZhiThemes by Zhi](https://github.com/itsRealZhi/ZhiThemes). Our development branch is `nick/xmb-home`; upstream release links below refer to the original project.
+
+The first UI revision separates Photo, Music, and Video into their own categories. Photo browses screenshots and Video browses captured videos. Music currently shows an empty state because a music-library connection has not been added. Game continues to use XMB5's existing folder controls.
+
+The stock focus outline follows XMB visibility through the existing UI callbacks even when the optional tick callback is unavailable. Hiding it in XMB and restoring selection in native Settings and Control Center were verified on firmware 12.70. See [Building](docs/BUILDING.md) for the explicit external-wave-pack build option.
+
+
 <p align="center">
   <b>The classic PlayStation 3 experience, reimagined for PlayStation 5.</b>
 </p>

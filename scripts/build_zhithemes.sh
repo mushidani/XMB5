@@ -6,6 +6,7 @@
 #
 #   ./scripts/build_zhithemes.sh            configure once, then build
 #   ./scripts/build_zhithemes.sh --clean    start from an empty build folder
+#   ./scripts/build_zhithemes.sh --external-waves-only  use separately supplied wave videos
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -15,7 +16,24 @@ export PS5_PAYLOAD_SDK="${PS5_PAYLOAD_SDK:-/opt/ps5-payload-sdk}"
 export PATH="${PS5_PAYLOAD_SDK}/bin:/usr/lib/llvm-18/bin:${PATH}"
 export LLVM_CONFIG="${LLVM_CONFIG:-/usr/lib/llvm-18/bin/llvm-config}"
 
-[[ "${1:-}" == "--clean" ]] && rm -rf "${SRC}/build"
+CLEAN=0
+MEDIA_ARGS=()
+while (( $# )); do
+  case "$1" in
+    --clean) CLEAN=1 ;;
+    --external-waves-only) MEDIA_ARGS+=(--external-waves-only) ;;
+    --help|-h)
+      echo "Usage: $0 [--clean] [--external-waves-only]"
+      exit 0 ;;
+    *) echo "Unknown option: $1" >&2; exit 2 ;;
+  esac
+  shift
+done
+[[ "${CLEAN}" == 1 ]] && rm -rf "${SRC}/build"
+
+# Validate every required local asset and keep the assembler/header mode paired.
+python3 "${ROOT}/xmb_patch/embed_media.py" "${MEDIA_ARGS[@]}"
+python3 "${ROOT}/xmb_patch/embed_media.py" "${MEDIA_ARGS[@]}" --verify-only
 
 # 1) the stock theme (every field at its PS5 value), the editor page and the
 #    particle textures,

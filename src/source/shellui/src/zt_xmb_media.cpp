@@ -4,6 +4,7 @@
  * The active theme's wallpapers folder is the existing ZhiThemes video server.
  */
 #include "zt_xmb_media.hpp"
+#include "zt_xmb_media_config.hpp"
 #include "zt_xmb_music.hpp"
 #include "zt_storage.hpp"
 #include "zt_log.hpp"
@@ -28,10 +29,14 @@ extern const unsigned char zt_xmb_snd_decide_start[], zt_xmb_snd_decide_end[];  
 extern const unsigned char zt_xmb_snd_cancel_start[], zt_xmb_snd_cancel_end[];               /* PS3 snd_cancel          (back / close)       */
 extern const unsigned char zt_xmb_snd_ok_start[], zt_xmb_snd_ok_end[];                       /* PS3 snd_system_ok       (setting changed)    */
 extern const unsigned char zt_xmb_snd_ng_start[], zt_xmb_snd_ng_end[];                       /* PS3 snd_system_ng       (not available)      */
+#if ZT_XMB_EMBED_LEGACY_WAVES
 extern const unsigned char zt_xmb_wave_day_start[], zt_xmb_wave_day_end[];     /* xmb-web WebGL wave, day palette   (H.264 loop) */
 extern const unsigned char zt_xmb_wave_night_start[], zt_xmb_wave_night_end[]; /* xmb-web WebGL wave, night palette (H.264 loop) */
 extern const unsigned char zt_xmb_wave_day_blur_start[], zt_xmb_wave_day_blur_end[];     /* V56: the same loops blurred (PS3 submenu) */
 extern const unsigned char zt_xmb_wave_night_blur_start[], zt_xmb_wave_night_blur_end[];
+#endif
+/* A mismatched generated header/assembly must fail to link. */
+extern const unsigned char ZT_XMB_MEDIA_MODE_SYMBOL;
 /* V83.14: build-local Rodin Regular and original 3-slice glow artwork. */
 extern const unsigned char zt_xmb_font_regular_start[], zt_xmb_font_regular_end[];
 extern const unsigned char zt_xmb_glow_l_start[], zt_xmb_glow_l_end[];
@@ -44,6 +49,7 @@ extern const unsigned char zt_xmb_glow_r_start[], zt_xmb_glow_r_end[];
  * loop and embedded in this ELF. HomeUI plays it with the system video view through ZhiThemes' video server
  * (http://127.0.0.1:4445/v/<name>, served from the active theme's wallpapers folder). Written once; an identical-size file
  * already there is left alone, and a failed write never leaves a half file behind. */
+#if ZT_XMB_EMBED_LEGACY_WAVES
 static bool xmb_install_file(const std::string &dir, const char *name, const unsigned char *data, const unsigned char *end) {
   const size_t bytes = (size_t)(end - data);
   if (bytes < 4096) return false;
@@ -65,14 +71,25 @@ static bool xmb_install_file(const std::string &dir, const char *name, const uns
   zt_log("PS5XMB: WAVE_VIDEO_%s %s bytes=%zu", ok ? "INSTALLED" : "FAILED", name, bytes);
   return ok;
 }
+#endif
 
 void zt_xmb_media_install() {
+  if (ZT_XMB_MEDIA_MODE_SYMBOL != ZT_XMB_EMBED_LEGACY_WAVES) {
+    zt_log("PS5XMB: media build configuration mismatch");
+    return;
+  }
+#if ZT_XMB_EMBED_LEGACY_WAVES
   const std::string dir = zt_theme_dir("wallpapers");
   zt_mkdirs(dir);
   xmb_install_file(dir, "PS5XMB_XMBWEB_Wave_Day.mp4", zt_xmb_wave_day_start, zt_xmb_wave_day_end);
   xmb_install_file(dir, "PS5XMB_XMBWEB_Wave_Night.mp4", zt_xmb_wave_night_start, zt_xmb_wave_night_end);
   xmb_install_file(dir, "PS5XMB_XMBWEB_Wave_Day_Blur.mp4", zt_xmb_wave_day_blur_start, zt_xmb_wave_day_blur_end);
   xmb_install_file(dir, "PS5XMB_XMBWEB_Wave_Night_Blur.mp4", zt_xmb_wave_night_blur_start, zt_xmb_wave_night_blur_end);
+#else
+  /* The external xmbwaves pack is supplied separately. Do not touch its files,
+     legacy wallpaper files, directories, or any saved theme configuration. */
+  zt_log("PS5XMB: external wave pack selected; embedded wave installation skipped");
+#endif
 }
 
 /* V83.8: fresh-install default assets, owned by the local builder. Write them

@@ -940,9 +940,10 @@ float g_bind_corners = -1; /* focoCantos (multiplier) */
 int g_focus_hidden = -1;
 /* the theme's own hideFocus (the About QR code hides the frame only for a while) */
 bool g_theme_hides_focus = false;
+bool g_qr_hides_focus = false;
 /* V64 (PS5 XMB): the XMB hides the frame only while it is on screen AND the Home has the focus: Settings and the other system
    apps (one focus frame colour for every app) keep theirs. g_xmb_focus: the theme runs the XMB; g_xmb_shown: the XMB is on screen
-   (theme.js THEME-XMBFOCUS 1/0); g_xmb_hiding: what the frames have now */
+   (theme.js THEME-XMBFOCUS 1/0); g_xmb_hiding: the requested XMB visibility reason */
 bool g_xmb_focus = false, g_xmb_shown = true;
 int g_xmb_hiding = -1;
 std::atomic<bool> g_xmb_learn{false}; /* V65: THEME-XMBHOME arrived (JS thread): the UI tick reads the focus layer */
@@ -1183,6 +1184,32 @@ long zt_now_ms() {
 }
 std::atomic<long> g_focus_moved_ms{0};
 
+int focus_hidden_reason() {
+  return g_theme_hides_focus || g_qr_hides_focus ||
+                 (g_xmb_focus && g_xmb_hiding == 1) ? 1 : 0;
+}
+
+/* Only ordinary GUI visibility setters. The result counts successful setter
+   invocations, not a claim that the final pixels have been observed. */
+int focus_widget_visibility(MonoObject *w) {
+  static const char *const kElements[2] = {"lineFocusElement",
+                                           "areaFocusElement"};
+  int hidden = g_focus_hidden;
+  if (g_xmb_focus && g_xmb_shown && g_home_widget && w == g_home_widget)
+    hidden = 1;
+  int applied = 0;
+  if (hidden >= 0)
+    for (int i = 0; i < 2; ++i)
+      if (MonoObject *el = field_object(w, kElements[i])) {
+        bool visible = hidden == 0;
+        bool ok = false;
+        void *args[1] = {&visible};
+        call(el, "set_Visible", 1, args, kElements[i], &ok);
+        applied += ok ? 1 : 0;
+      }
+  return applied;
+}
+
 void theme_widget(MonoObject *w) {
   static const char *const kElements[2] = {"lineFocusElement",
                                            "areaFocusElement"};
@@ -1194,16 +1221,7 @@ void theme_widget(MonoObject *w) {
     call(el, "set_ColorTableTexture", 1, args, kElements[i]);
   }
   /* the colour table's alpha is not used by the shader: hide the nodes */
-  int hidden = g_focus_hidden;
-  if (g_xmb_focus && g_xmb_shown && g_home_widget && w == g_home_widget)
-    hidden = 1; /* V67: the Home's widget under the XMB */
-  if (hidden >= 0)
-    for (int i = 0; i < 2; ++i)
-      if (MonoObject *el = field_object(w, kElements[i])) {
-        bool visible = hidden == 0;
-        void *args[1] = {&visible};
-        call(el, "set_Visible", 1, args, kElements[i]);
-      }
+  focus_widget_visibility(w);
   /* a thicker or farther frame goes past the widget's own box, which clips
      its children (square corners ): stop the clipping while
      focoEspessura/focoAfastamento are on, put it back when they are off */
@@ -1694,16 +1712,40 @@ void set_animation_speed(double speed) {
 /* systemFont / elementFont paths (apply_system_font), read by the open() hook */
 std::mutex g_font_lock;
 
-/* Options menu > ZhiThemes > About: the native focus frame is drawn over
-   everything the theme draws, so it goes while the QR code is shown */
-void focus_hide_for_qr(bool on) {
-  g_focus_hidden = on || g_theme_hides_focus || g_xmb_hiding == 1 ? 1 : 0;
-  int n = 0;
+/* This is also used directly by the existing GUI message callback: XMB must
+   not depend on the optional tick callback to apply or restore visibility. */
+void focus_apply_visibility(const char *reason) {
+  g_focus_hidden = focus_hidden_reason();
+  int n = 0, applied = 0;
   for (MonoObject *w : focus_widgets()) {
-    theme_widget(w);
+    applied += focus_widget_visibility(w);
     n++;
   }
-  zt_log("focus: frame %s for the QR code (%d widgets)", on ? "hidden" : "back", n);
+  zt_log("focus: visibility %s: %d successful set_Visible calls, %d widgets (general hidden %d, XMB %d, QR %d, theme %d)",
+         reason, applied, n, g_focus_hidden, g_xmb_hiding == 1,
+         g_qr_hides_focus, g_theme_hides_focus);
+}
+
+/* Keep independent hide reasons so closing one UI cannot reveal another's
+   frame. No widget is retained by these message handlers. */
+void focus_hide_for_qr(bool on) {
+  g_qr_hides_focus = on;
+  focus_apply_visibility("QR request");
+}
+
+void focus_xmb_shown(bool on) {
+  g_xmb_shown = on;
+  g_xmb_hiding = g_xmb_focus && on ? 1 : 0;
+  focus_apply_visibility("XMB request");
+}
+
+void focus_xmb_context() {
+  if (!g_xmb_focus || !g_xmb_shown)
+    return;
+  g_xmb_hiding = 1;
+  /* Existing, rate-limited Home input messages also catch a late/replaced
+     widget when the first shown request arrived before any widgets existed. */
+  focus_apply_visibility("XMB Home context");
 }
 
 /* V64: UI thread (theme_tick), every 6th frame */
@@ -1766,13 +1808,7 @@ void focus_xmb_tick() {
   if (want == g_xmb_hiding)
     return;
   g_xmb_hiding = want;
-  g_focus_hidden = want || g_theme_hides_focus ? 1 : 0;
-  int n = 0;
-  for (MonoObject *w : focus_widgets()) {
-    theme_widget(w);
-    n++;
-  }
-  zt_log("focus: XMB frame %s (home %d, XMB %s, %d widgets)", want ? "hidden" : "shown", home, g_xmb_shown ? "on" : "off", n);
+  focus_apply_visibility("XMB tick");
 }
 
 /* diagnostic build only, once per session, on firmwares without
@@ -1896,12 +1932,12 @@ void apply_focus_color(const std::string &script) {
   /* PS5 XMB: the regular PS5 focus rectangle is drawn in a separate native
      layer above HomeUI. Only hide it when the opt-in XMB theme is active.
      Existing ZhiThemes token restore/unload behavior stays unchanged. */
-  /* V64: the XMB no longer blanks the shared colour tokens (every app's frame): it hides the frame nodes while the Home has the
-     focus (focus_xmb_tick) */
+  /* The XMB hides frame nodes through its existing GUI messages; the optional
+     focus_xmb_tick also reconciles the native focus layer when available. */
   const bool hide = theme_value(script, "hideFocus", 0) != 0;
   g_theme_hides_focus = hide;
   g_xmb_focus = theme_value(script, "xmbHomeOn", 0) != 0;
-  g_xmb_hiding = -1;
+  g_xmb_hiding = g_xmb_focus && g_xmb_shown ? 1 : 0;
   const bool line_on = theme_value(script, "focusLineColorOn", 0) != 0;
   const bool glow_on = theme_value(script, "focusGlowColorOn", 0) != 0;
   const float line[4] = {channel("focusLineR", 255), channel("focusLineG", 255),
@@ -1988,13 +2024,12 @@ void apply_focus_color(const std::string &script) {
   hook_thickness();
   if (thickness > 0 || g_bind_offset != 0)
     hook_margin();
-  if (hide || g_focus_hidden == 1 || thickness > 0 || g_bind_offset != 0 ||
+  if (focus_hidden_reason() == 1 || g_focus_hidden == 1 || thickness > 0 || g_bind_offset != 0 ||
       g_bind_shift != 0) {
-    if (hide || g_focus_hidden == 1)
-      g_focus_hidden = hide ? 1 : 0;   /* the XMB's own hiding comes back with the next focus_xmb_tick */
+    g_focus_hidden = focus_hidden_reason();
     for (MonoObject *w : focus_widgets())
       theme_widget(w);
-    zt_log("focus: frame %s", hide ? "hidden (Visible false)" : "shown");
+    zt_log("focus: frame %s", g_focus_hidden == 1 ? "hidden (Visible false)" : "shown");
   }
   set_animation_speed(theme_value(script, "focusShimmerSpeed", 1));
   /* Debug_CommitColorTokenSet is NOT used: it replaces the whole token set
@@ -4012,14 +4047,16 @@ void ConsoleLog_Hook(MonoString *msg, int level, void *error, void *userarg) {
       focus_hide_for_qr(text.size() > 14 && text[14] == '1');
       return;
     }
-    /* V64: the PS5 XMB on screen or not: "THEME-XMBFOCUS <1|0>" (the frame follows in focus_xmb_tick, UI thread) */
+    /* Apply through the same existing GUI callback used by THEME-QRFOCUS.
+       The optional tick is not installed on every supported console. */
     if (text.rfind("THEME-XMBHOME", 0) == 0) {   /* V65: a key reached the XMB (the Home has the focus) */
       g_xmb_learn = true;
       g_focus_moved_ms = zt_now_ms();
+      focus_xmb_context();
       return;
     }
     if (text.rfind("THEME-XMBFOCUS ", 0) == 0) {
-      g_xmb_shown = text.size() > 15 && text[15] == '1';
+      focus_xmb_shown(text.size() > 15 && text[15] == '1');
       return;
     }
     /* Options menu > ZhiThemes > Tools: "THEME-TOOL <name>" */

@@ -1,4 +1,5 @@
 # build outputs
+/work/
 src/build/
 src/.cache/
 release/
@@ -50,6 +51,7 @@ PUBLIC_BUILD_REVIEW.txt
 
 # Generated embedded media
 src/source/shellui/src/zt_xmb_embedded_media.s
+src/source/shellui/include/zt_xmb_media_config.hpp
 ps3_assets/embedded_media_manifest.json
 
 # Unreviewed artwork and media directories
