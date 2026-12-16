@@ -15,14 +15,14 @@ const suite = `
   assert(test, 'XMB source did not register in Home');
   assert(!test.enabled(), 'XMB must NOT intercept Sony Home before native layout');
   assert.strictEqual(test.state.stage, 'WAITING_FOR_NATIVE_LAYOUT');
-  const baseCategoryIds = ['user','settings','photo','music','video','game'];
+  const baseCategoryIds = ['user','settings','photo','music','video','game','network'];
   const categoryIndex = (id) => { const i = test.state.cats.findIndex(c=>c.id===id); assert(i>=0, 'category exists: '+id); return i; };
-  assert.deepStrictEqual(test.state.cats.map(c=>c.id), baseCategoryIds, 'six separate local XMB areas');
-  assert.deepStrictEqual(test.state.cats.map(c=>c.name), ['Users','Settings','Photo','Music','Video','Game']);
+  assert.deepStrictEqual(test.state.cats.map(c=>c.id), baseCategoryIds, 'seven separate XMB areas');
+  assert.deepStrictEqual(test.state.cats.map(c=>c.name), ['Users','Settings','Photo','Music','Video','Game','Network']);
   assert.strictEqual(test.state.category, categoryIndex('game'), 'Game starts selected');
   assert.strictEqual(test.gameCat(), categoryIndex('game'));
   assert(test.state.cats.every(c=>!!c.asset),'Every category uses a native PNG asset');
-  test.seedGames([
+  const initialGames = [
     {id:'PPSA01234',experienceName:'Alpha Test',iconPath:{uri:'file:///user/app/PPSA01234/icon.png'}},
     {id:'PPSA05678',experienceName:'Beta Test',iconPath:{uri:'file:///user/app/PPSA05678/icon.png'}},
     {id:'PPSA09999',experienceName:'Gamma Test',iconPath:{uri:'file:///user/app/PPSA09999/icon.png'}},
@@ -30,7 +30,8 @@ const suite = `
     {id:'PPSA22222',experienceName:'Epsilon Test',iconPath:{uri:'file:///user/app/PPSA22222/icon.png'}},
     {id:'PPSA33333',experienceName:'Zeta Test',iconPath:{uri:'file:///user/app/PPSA33333/icon.png'}},
     {id:'PPSA44444',experienceName:'Eta Test',iconPath:{uri:'file:///user/app/PPSA44444/icon.png'}}
-  ],{});
+  ];
+  test.seedGames(initialGames,{});
   const gameEntries = test.items();
   assert.equal(gameEntries.filter(i=>i.kind==='game').length,7,'Installed PS5 games are listed');
   assert.deepStrictEqual(gameEntries.filter(i=>i.kind!=='game').map(i=>i.name),[],'V36: the Game category holds installed games and apps ONLY: '+JSON.stringify(gameEntries.map(i=>i.name)));
@@ -192,7 +193,11 @@ const suite = `
   assert.equal(item.props.onRightKeyDown(event), false);
   assert.equal(test.state.category, categoryIndex('game'), 'Right returns to Game');
   assert.equal(item.props.onRightKeyDown(event), false);
-  assert.equal(test.state.category, categoryIndex('game'), 'Right stops at the last category (Game)');
+  assert.equal(test.state.category, categoryIndex('network'), 'Right from Game reaches Network');
+  assert.equal(item.props.onRightKeyDown(event), false);
+  assert.equal(test.state.category, categoryIndex('network'), 'Right stops at Network');
+  assert.equal(item.props.onLeftKeyDown(event), false);
+  assert.equal(test.state.category, categoryIndex('game'), 'Left from Network returns to Game');
   // held key: V83 uses initial 210 ms, then vertical repeat intervals times 0.7
   const realNow = Date.now; let clock = realNow();
   Date.now = () => clock;
@@ -211,6 +216,65 @@ const suite = `
   test.state.cursor[test.gameCat()] = cur0;
   assert(test.state.sfxToken>0,'Tab movement triggers native PCM sound request');
   assert.equal(lastSfx(),'cursor','item move plays the PS3 cursor sound');
+
+  // Network uses the ordinary captured Media-title callback, bound only to ProsperoWeb.
+  const browserId = test.browserTitleId();
+  assert.equal(browserId, 'PRWB00001');
+  const capturedMediaLink = 'fixture:captured-media-deeplink/' + browserId;
+  const browserRoutes = [], browserLaunches = [];
+  test.setLinkForTest(uri => { browserRoutes.push(uri); return () => browserLaunches.push(uri); });
+  test.state.category = categoryIndex('network');
+  test.move('up'); // settle any pending render before confirm
+  assert.deepStrictEqual(test.items().map(i=>i.name), ['Internet Browser']);
+  assert.equal(test.selected().kind, 'none', 'an absent browser is unavailable');
+  expand(test.renderForTest()); test.select();
+  assert(!browserRoutes.length && !browserLaunches.length && !test.state.infoOpen, 'missing browser neither binds nor launches another app');
+  test.seedGames(initialGames, {PPSA97024:{name:'A different browser'}});
+  assert.equal(test.selected().kind, 'none', 'a different installed browser is not an implicit fallback');
+  const browserCatalog = {[browserId]:{name:'ProsperoWeb',space:'media',icon:'file:///user/app/'+browserId+'/sce_sys/icon0.png'}};
+  test.seedGames(initialGames, browserCatalog);
+  assert.equal(test.selected().kind, 'none', 'Media title metadata alone does not guess a game launch URI');
+  assert.equal(test.selected().subtitle, 'Waiting for the browser launch link.');
+  test.select(); assert.equal(browserLaunches.length, 0);
+  test.seedTitleLinks({[browserId]:capturedMediaLink});
+  assert.equal(test.selected().kind, 'browser');
+  assert.equal(test.selected().id, browserId, 'browser may be in the installed catalog without a recent Home tile');
+  assert.equal(test.selected().name, 'Internet Browser');
+  assert.equal(test.selected().iconAsset, 'xmbweb_xmb_icon_040');
+  expand(test.renderForTest());
+  assert.deepStrictEqual(browserRoutes, [capturedMediaLink], 'normal useLink receives the exact captured Media deeplink');
+  test.select();
+  assert.deepStrictEqual(browserLaunches, [capturedMediaLink], 'confirm invokes the real UI binding once');
+  assert(!test.state.webStack.length && test.state.category===categoryIndex('network'));
+  const updatedMediaLink = capturedMediaLink + '/updated';
+  test.seedTitleLinks({[browserId]:updatedMediaLink});
+  test.select(); test.select();
+  assert.deepStrictEqual(browserLaunches, [capturedMediaLink], 'confirm before rerender never invokes the older nonempty Media URI');
+  assert(!test.state.infoOpen, 'waiting for the new callback keeps the shortcut selected');
+  expand(test.renderForTest());
+  assert.deepStrictEqual(browserRoutes, [capturedMediaLink,updatedMediaLink], 'rerender binds the current captured URI');
+  test.select();
+  assert.deepStrictEqual(browserLaunches, [capturedMediaLink,updatedMediaLink], 'confirm after rerender launches the new URI');
+  // Catalog refresh must invalidate an already prepared callback before the next render.
+  test.seedGames(initialGames, {}); test.select();
+  assert.equal(test.selected().kind, 'none');
+  assert.equal(browserLaunches.length, 2, 'removing the browser cannot invoke its stale callback');
+  test.seedGames(initialGames, browserCatalog);
+  test.seedTitleLinks({}); test.select();
+  assert.equal(test.selected().kind, 'none');
+  assert.equal(browserLaunches.length, 2, 'a withdrawn Media link cannot invoke its stale callback');
+  test.seedTitleLinks({[browserId]:capturedMediaLink});
+  test.folderCreate('Browser test folder', browserId);
+  assert.equal(test.selected().id, browserId, 'Game folder assignment does not remove the Network shortcut');
+  test.columnCreate('Browser test column', browserId);
+  assert.equal(test.selected().id, browserId, 'custom app columns do not remove the Network shortcut');
+  test.state.folders = []; test.state.foldersVer++;
+  test.state.columns = []; test.state.columnsVer++; test.columnsApply();
+  assert.deepStrictEqual(test.state.cats.map(c=>c.id), baseCategoryIds);
+  assert.deepStrictEqual(browserCatalog, {[browserId]:{name:'ProsperoWeb',space:'media',icon:'file:///user/app/'+browserId+'/sce_sys/icon0.png'}}, 'catalog source is unchanged');
+  test.seedGames(initialGames, {});
+  test.seedTitleLinks({});
+  test.setLinkForTest(null);
 
   // ---- V36: Photo category trimmed (no Search for Media Servers, no Playlists)
   test.state.category = categoryIndex('photo');
@@ -523,14 +587,19 @@ const suite = `
   assert(test.nativeModel().opt[1].items[2].mark, 'V77: the new icon is marked');
   item.props.onTriangleKeyDown(event);
   assert(!test.state.optionsOpen, 'Triangle closes the panel');
-  // V74: Move Column Left - the column goes before Game, Game moves one place right
+  // Move the custom column across Network and then Game; focus follows its ID.
   item.props.onTriangleKeyDown(event);
-  test.state.optionsCursor = test.nativeModel().opt[0].items.findIndex(o=>o.n==='Move Column Left');
-  test.select();
-  assert.deepEqual(test.state.cats.map(c=>c.id), baseCategoryIds.slice(0,-1).concat([homebrewId,'game']), 'the column moved before Game');
+  const movesBeforeGame = categoryIndex(homebrewId) - categoryIndex('game');
+  for (let move = 0; move < movesBeforeGame; move++) {
+    test.state.optionsCursor = test.nativeModel().opt[0].items.findIndex(o=>o.n==='Move Column Left');
+    test.select();
+    assert.equal(test.state.category, categoryIndex(homebrewId), 'column focus survives each move');
+  }
+  const baseGameAt = baseCategoryIds.indexOf('game');
+  assert.deepEqual(test.state.cats.map(c=>c.id), baseCategoryIds.slice(0,baseGameAt).concat([homebrewId]).concat(baseCategoryIds.slice(baseGameAt)), 'the column moved before Game without losing Network');
   assert.equal(test.state.category, categoryIndex(homebrewId), 'the focus stays on the column');
   assert.equal(test.gameCat(), categoryIndex('game'), 'Game index follows its stable ID after reorder');
-  assert.equal(test.gameCat(), baseCategoryIds.length, 'Game follows the inserted column');
+  assert.equal(test.gameCat(), baseGameAt+1, 'Game follows the inserted column');
   assert(test.state.optionsOpen, 'V77: the panel stays open after a column move');
   assert.equal(test.nativeModel().opt[0].items[test.state.optionsCursor].n, 'Move Column Left', 'V77: the cursor stays on the same option');
   item.props.onTriangleKeyDown(event);
@@ -548,7 +617,7 @@ const suite = `
   item.props.onTriangleKeyDown(event);
   test.state.optionsCursor = test.nativeModel().opt[0].items.findIndex(o=>o.n==='Delete Column');
   test.select();
-  assert.deepEqual(test.state.cats.map(c=>c.id), baseCategoryIds, 'Delete Column restores the six base areas');
+  assert.deepEqual(test.state.cats.map(c=>c.id), baseCategoryIds, 'Delete Column restores the seven base areas');
   assert.equal(test.state.category, categoryIndex('game'), 'back to Game'); assert.equal(test.gameCat(), categoryIndex('game'));
   assert(test.items().some(i=>i.id===cg.id), 'its games are back in Game');
   // V74: Move (custom order): Triangle > Move, Down moves the game one place, X ends; Sort By is Custom
@@ -632,7 +701,7 @@ const suite = `
   assert(item.props.onBackKeyDown(event)===false && !test.state.confirmExit, 'Circle cancels confirmation and retains XMB');
   const target = globalThis.__theme;
   assert.equal(target.errors, 0, 'No JS errors from Home wrapper');
-  process.stdout.write('PASS: PS5XMB UI: 6 categories, isolated media, video refresh, empty Music, ID-based column reorder, native gates, geometry, cadence, submenu, sounds, explicit return to stock\\n');
+  process.stdout.write('PASS: PS5XMB UI: 7 categories, exact-title browser callback and missing-title guard, isolated media, video refresh, empty Music, ID-based column reorder, native gates, geometry, cadence, submenu, sounds, explicit return to stock\\n');
 `;
 // In the upstream fake, req() and module cache are lexical globals.
 process.env.THEME_APP='home';

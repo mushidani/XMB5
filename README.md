@@ -6,6 +6,10 @@ This is a modified version of [mushidani's XMB5](https://github.com/mushidani/XM
 
 The first UI revision separates Photo, Music, and Video into their own categories. Photo browses screenshots and Video browses captured videos. Music currently shows an empty state because a music-library connection has not been added. Game continues to use XMB5's existing folder controls.
 
+Revision `1.0-beta-nick.2` adds **Network → Internet Browser**, linked to the installed ProsperoWeb native Media app (`PRWB00001`). The shortcut uses the app's captured catalog launch link and stays inactive if the app or its link is unavailable.
+
+A live check on firmware **12.70** launched ProsperoWeb from XMB, rendered DuckDuckGo over HTTPS, edited and submitted an address with the controller keyboard, and scrolled the page. Closing the app through the native PS Switcher returned to the same Network selection. These results cover those actions in the tested session.
+
 The stock focus outline follows XMB visibility through the existing UI callbacks even when the optional tick callback is unavailable. Hiding it in XMB and restoring selection in native Settings and Control Center were verified on firmware 12.70. See [Building](docs/BUILDING.md) for the explicit external-wave-pack build option.
 
 
