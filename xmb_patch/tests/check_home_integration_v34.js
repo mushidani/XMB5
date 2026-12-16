@@ -504,10 +504,17 @@ const suite = `
 
   // Warhawk uses one existing looping video player, with bounded failure fallback.
   {
-    const videoUri='http://127.0.0.1:4445/v/XMB5_Wave_Warhawk.mp4', requests=[], oldFetch=globalThis.fetch;
+    const realDate=Date, oldWaveMonth=test.state.waveMonth, oldWaveTime=test.state.waveTime;
+    let localNow=new realDate(2026,11,15,12,0).getTime();
+    globalThis.Date=class extends realDate {constructor(...args){super(...(args.length?args:[localNow]));} static now(){return localNow;}};
+    [[0,0,'Night'],[5,59,'Night'],[6,0,'Day'],[17,59,'Day'],[18,0,'Evening'],[19,59,'Evening'],[20,0,'Night'],[23,59,'Night']].forEach(([h,m,sky])=>{
+      assert.equal(test.warhawkVideoName(new realDate(2026,11,15,h,m,59)),'XMB5_Wave_Warhawk_'+sky+'.mp4');
+    });
+    test.state.waveMonth=3; test.state.waveTime='night';
+    const videoUri='http://127.0.0.1:4445/v/XMB5_Wave_Warhawk_Day.mp4', requests=[], oldFetch=globalThis.fetch;
     globalThis.fetch=(u,o)=>{
-      if (String(u)!==videoUri) return oldFetch(u,o);
-      const request={options:o}; requests.push(request);
+      if (!String(u).includes('/v/XMB5_Wave_Warhawk_')) return oldFetch(u,o);
+      const request={uri:String(u),options:o}; requests.push(request);
       return {then(fn){request.resolve=fn;return {catch(fn){request.reject=fn;}};}};
     };
     const probes=()=>find(test.renderForTest(),n=>n.type==='Image' && String(n.props.key||'').startsWith('xmb-theme-probe-'));
@@ -532,7 +539,8 @@ const suite = `
       assert.equal(requests.length,1); assert.equal(requests[0].options.headers.Range,'bytes=0-0');
       requests[0].resolve({status:206}); assert(test.state.themeReady && !test.state.themeFailed);
       assert.equal(test.selected().name,'Warhawk Dynamic');
-      assert.equal(test.selected().subtitle,'Aircraft over shifting skies, with original Warhawk icons.');
+      assert.equal(test.selected().subtitle,'Day, evening and night skies follow the console clock, with original Warhawk icons.');
+      assert.equal(requests[0].uri,videoUri,'local midday selects Day despite Classic manual Night');
       const model=test.nativeModel();
       assert.equal(model.cats[categoryIndex('game')].asset,'file:///user/data/XMB5/Themes/Warhawk/assets/icons/icon_game.png');
       assert.equal(model.cats[categoryIndex('music')].asset,'xmbweb_xmb_icon_003','one absent theme icon falls back individually');
@@ -557,6 +565,47 @@ const suite = `
       assert.equal(find(test.renderForTest(),n=>n.type && n.type.name==='VideoWallpaper' && String(n.props.uri).includes('/c/')).length,1);
       const capture=test.selected().vi; test.back();
       assert(videoNode() && test.selected().vi===capture,'return from capture resumes Warhawk and preserves selection');
+      // Drive the existing idle clock rather than introducing another poller.
+      const oldInterval=globalThis.setInterval, oldClearInterval=globalThis.clearInterval;
+      let tick, intervalCleared=false, paints=0;
+      globalThis.setInterval=(cb,ms)=>{assert.equal(ms,20000);tick=cb;return 123;};
+      globalThis.clearInterval=id=>{if(id===123)intervalCleared=true;};
+      const clockTimers=timers.length, stopClock=test.clockSubscribe(()=>{paints++;});
+      globalThis.setInterval=oldInterval;
+      const day=videoNode(), dayMount=mountVideo(day), cats=test.nativeModel().cats;
+      dayMount.child.props.onPlaying();
+      localNow=new realDate(2026,11,15,18,0).getTime(); timers[clockTimers].cb();
+      assert(paints && test.state.themeVideoTarget==='XMB5_Wave_Warhawk_Evening.mp4','minute repaint selects Evening while idle');
+      assert.equal(videoNode().props.key,day.props.key,'current clip stays mounted while next clip is checked');
+      dayMount.deadline.cb(); assert(!test.state.themeFailed,'old clip startup callback cannot fail the new period');
+      const eveningRequest=requests[requests.length-1]; assert(eveningRequest.uri.endsWith('_Evening.mp4'));
+      eveningRequest.resolve({status:206}); const evening=videoNode();
+      assert.notEqual(evening.props.key,day.props.key); assert(evening.props.uri.endsWith('_Evening.mp4'));
+      assert.strictEqual(test.nativeModel().cats,cats,'period transition retains themed category model');
+      assert.equal(test.selected().vi,capture); assert.equal(probes().length,0,'settled icons are not loaded again');
+      dayMount.cleanup(); const requestCount=requests.length;
+      localNow=new realDate(2026,11,15,19,0).getTime(); tick();
+      assert.equal(videoNode().props.key,evening.props.key); assert.equal(requests.length,requestCount,'same period causes no probe or player remount');
+      localNow=new realDate(2026,11,15,20,0).getTime(); tick(); videoNode(); const staleNight=requests[requests.length-1];
+      localNow=new realDate(2026,11,15,19,30).getTime(); tick(); videoNode(); const restoredEvening=requests[requests.length-1];
+      staleNight.resolve({status:206}); assert(videoNode().props.uri.endsWith('_Evening.mp4'),'late prior-period probe cannot replace the current sky');
+      restoredEvening.resolve({status:206}); assert.equal(videoNode().props.key,evening.props.key,'clock correction within the playing sky avoids remount');
+      const resumed=mountVideo(videoNode()); resumed.change('background');
+      localNow=new realDate(2026,11,16,5,59).getTime(); resumed.change('active'); videoNode();
+      assert(requests[requests.length-1].uri.endsWith('_Night.mp4'),'foreground resamples the local clock');
+      requests[requests.length-1].resolve({status:404}); assert(test.state.themeFailed && !videoNode(),'missing scheduled clip falls back to Classic');
+      resumed.cleanup(); localNow=new realDate(2026,11,16,6,0).getTime(); tick(); probes();
+      requests[requests.length-1].resolve({status:206}); assert(videoNode().props.uri.endsWith('_Day.mp4'),'next period recovers automatically without changing preference');
+      stopClock(); globalThis.clearInterval=oldClearInterval;
+      const painted=paints; tick(); assert(intervalCleared && paints===painted,'clock subscription cleanup stops future updates');
+      const neverStarted=mountVideo(videoNode());
+      localNow=new realDate(2026,11,16,18,0).getTime(); videoNode();
+      const pendingReplacement=requests[requests.length-1];
+      neverStarted.deadline.cb();
+      assert(!videoNode() && !test.state.themeFailed && test.state.themeVideoProbe==='checking','failed shown clip falls back to Classic without cancelling a pending replacement');
+      pendingReplacement.resolve({status:206});
+      assert(videoNode().props.uri.endsWith('_Evening.mp4'),'pending replacement can recover after the prior shown clip failed');
+      neverStarted.cleanup();
       const stalled=mountVideo(videoNode());
       stalled.change('background'); stalled.deadline.cb();
       assert(!test.state.themeFailed,'background pauses the startup deadline, including an already queued callback');
@@ -571,7 +620,7 @@ const suite = `
       test.prefsApply('themeId=warhawk\\n'); const lateIcons=probes(), lateRequest=requests[requests.length-1];
       test.prefsApply('themeId=classic\\n'); lateRequest.resolve({status:206}); lateIcons.forEach(n=>n.props.onLoad());
       assert.equal(test.state.themeId,'classic'); assert(!test.state.themeReady && !test.state.themeFailed,'stale video/image checks cannot reactivate a previous theme');
-    } finally { globalThis.fetch=oldFetch; }
+    } finally { globalThis.fetch=oldFetch; globalThis.Date=realDate; test.state.waveMonth=oldWaveMonth; test.state.waveTime=oldWaveTime; }
     test.videosApply('[]');
     test.state.webStack=[]; test.state.category=test.gameCat();
   }

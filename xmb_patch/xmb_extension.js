@@ -2102,9 +2102,32 @@ var ztXmbNative = (() => {
   var XMB_THEMES = {
     ps20th:{name:'PlayStation 20th Anniversary',root:XMB_PS20TH_ROOT,icons:XMB_PS20TH_ICONS,files:XMB_PS20TH_FILES,background:'wallpaper.jpg'},
     warhawk:{name:'Warhawk Dynamic',root:'file://' + ZT + 'Themes/Warhawk/assets/',icons:XMB_PS20TH_ICONS,
-      files:XMB_PS20TH_FILES.slice(1),video:'XMB5_Wave_Warhawk.mp4',optionalIcons:true}
+      files:XMB_PS20TH_FILES.slice(1),videoClock:true,optionalIcons:true}
   };
   function xmbThemeCurrent() { return XMB_THEMES[xmbHome.themeId] || null; }
+  function xmbThemeHasVideo(theme) { return !!(theme && theme.videoClock); }
+  function xmbWarhawkVideoName(date) {
+    var hour = (date || new Date()).getHours();
+    return 'XMB5_Wave_Warhawk_' + (hour >= 6 && hour < 18 ? 'Day' : hour >= 18 && hour < 20 ? 'Evening' : 'Night') + '.mp4';
+  }
+  function xmbThemeClockSync() {
+    if (!xmbThemeHasVideo(xmbThemeCurrent())) return false;
+    var target = xmbWarhawkVideoName();
+    if (xmbHome.themeVideoTarget === target) return false;
+    xmbHome.themeVideoTarget = target; xmbHome.themeVideoEpoch++;
+    xmbHome.themeVideoProbe = ''; xmbHome.themeFailed = false;
+    // A verified current clip keeps playing until its replacement is available.
+    // Failed clips leave themeVideoFile empty, so those remain on Classic.
+    xmbThemeReadyUpdate();
+    log('PS5XMB: THEME_CLOCK_TARGET ' + target);
+    return true;
+  }
+  function xmbThemeReadyUpdate() {
+    var theme = xmbThemeCurrent();
+    xmbHome.themeReady = !!theme && !xmbHome.themeFailed && theme.files.every(function(f){
+      return theme.optionalIcons ? typeof xmbHome.themeAssets[f] === 'boolean' : xmbHome.themeAssets[f] === true;
+    }) && (!xmbThemeHasVideo(theme) || !!xmbHome.themeVideoFile);
+  }
   function xmbThemeActive() { return !!xmbThemeCurrent() && xmbHome.themeReady && !xmbHome.themeFailed; }
   function xmbThemeIcon(name) {
     var theme = xmbThemeCurrent(), icon = theme && theme.icons[String(name || '').replace(/_(m|s)$/, '')];
@@ -2139,41 +2162,65 @@ var ztXmbNative = (() => {
     if (xmbHome.themeId !== id || xmbHome.themeFailed) {
       xmbHome.themeId = id; xmbHome.themeReady = false; xmbHome.themeFailed = false;
       xmbHome.themeAssets = {}; xmbHome.themeToken++;
+      xmbHome.themeVideoFile = ''; xmbHome.themeVideoTarget = ''; xmbHome.themeVideoProbe = '';
+      xmbHome.themeVideoEpoch++; xmbHome.themeVideoShownEpoch = 0;
     }
+    xmbThemeClockSync();
     if (save) xmbPrefSave('themeId', id);
     xmbWaveMenus(); xmbNotify();
   }
   function xmbThemeAssetDone(token, file, ok) {
     var theme = xmbThemeCurrent();
     if (!theme || token !== xmbHome.themeToken || xmbHome.themeFailed) return;
-    if (!ok && (!theme.optionalIcons || file === theme.video)) {
+    if (!ok && !theme.optionalIcons) {
       xmbHome.themeFailed = true; xmbHome.themeReady = false;
       log('PS5XMB: THEME_ASSET_UNAVAILABLE ' + file + '; using Classic');
     } else {
       if (xmbHome.themeAssets[file] === ok) return;
       xmbHome.themeAssets[file] = ok;
-      xmbHome.themeReady = theme.files.every(function(f){
-        return theme.optionalIcons ? typeof xmbHome.themeAssets[f] === 'boolean' : xmbHome.themeAssets[f] === true;
-      }) && (!theme.video || xmbHome.themeAssets[theme.video] === true);
-      if (xmbHome.themeReady && !theme.video && xmbHome.introState === 'revealing') xmbIntroWaveUp('static theme ready');
+      xmbThemeReadyUpdate();
+      if (xmbHome.themeReady && !xmbThemeHasVideo(theme) && xmbHome.introState === 'revealing') xmbIntroWaveUp('static theme ready');
     }
     xmbWaveMenus(); xmbNotify();
   }
+  function xmbThemeVideoResult(token, epoch, file, ok) {
+    if (token !== xmbHome.themeToken || epoch !== xmbHome.themeVideoEpoch || file !== xmbHome.themeVideoTarget || !xmbThemeHasVideo(xmbThemeCurrent())) return;
+    xmbHome.themeVideoProbe = ok ? 'ready' : 'failed';
+    xmbHome.themeFailed = !ok;
+    xmbHome.themeVideoFile = ok ? file : '';
+    if (ok) xmbHome.themeVideoShownEpoch = epoch;
+    else log('PS5XMB: THEME_VIDEO_UNAVAILABLE ' + file + '; using Classic');
+    xmbThemeReadyUpdate(); xmbWaveMenus(); xmbNotify();
+  }
+  function xmbThemeVideoStartFailed(token, epoch, file) {
+    if (token !== xmbHome.themeToken || epoch !== xmbHome.themeVideoShownEpoch || file !== xmbHome.themeVideoFile) return;
+    if (epoch === xmbHome.themeVideoEpoch && file === xmbHome.themeVideoTarget) {
+      xmbThemeVideoResult(token,epoch,file,false);
+      return;
+    }
+    // The shown clip failed while a newer local-time clip is still being checked.
+    // Show Classic now, but keep that newer request valid so it can still recover.
+    xmbHome.themeVideoFile = '';
+    log('PS5XMB: THEME_VIDEO_START_FAILED ' + file + '; waiting for ' + xmbHome.themeVideoTarget);
+    xmbThemeReadyUpdate(); xmbWaveMenus(); xmbNotify();
+  }
   function xmbThemeVideoProbe(theme, token) {
-    if (!theme.video || xmbHome.themeAssets[theme.video] !== undefined) return;
-    xmbHome.themeAssets[theme.video] = 'checking';
-    if (typeof globalThis.fetch !== 'function') { xmbThemeAssetDone(token,theme.video,false); return; }
+    if (!xmbThemeHasVideo(theme) || xmbHome.themeVideoProbe) return;
+    var file = xmbHome.themeVideoTarget, epoch = xmbHome.themeVideoEpoch;
+    xmbHome.themeVideoProbe = 'checking';
+    if (typeof globalThis.fetch !== 'function') { xmbThemeVideoResult(token,epoch,file,false); return; }
     try {
-      globalThis.fetch('http://127.0.0.1:4445/v/' + theme.video, {method:'GET',headers:{Range:'bytes=0-0'}})
-        .then(function(r){xmbThemeAssetDone(token,theme.video,!!r && (r.status === 200 || r.status === 206));})
-        .catch(function(){xmbThemeAssetDone(token,theme.video,false);});
-    } catch (e) { xmbThemeAssetDone(token,theme.video,false); }
+      globalThis.fetch('http://127.0.0.1:4445/v/' + file, {method:'GET',headers:{Range:'bytes=0-0'}})
+        .then(function(r){xmbThemeVideoResult(token,epoch,file,!!r && (r.status === 200 || r.status === 206));})
+        .catch(function(){xmbThemeVideoResult(token,epoch,file,false);});
+    } catch (e) { xmbThemeVideoResult(token,epoch,file,false); }
   }
   function xmbThemePreload(el, rn) {
     var theme = xmbThemeCurrent();
-    if (!theme || xmbHome.themeReady || xmbHome.themeFailed || !rn.Image) return [];
+    if (!theme || xmbHome.themeFailed || !rn.Image) return [];
     var token = xmbHome.themeToken;
     xmbThemeVideoProbe(theme, token);
+    if (xmbHome.themeReady) return [];
     return theme.files.filter(function(f){return xmbHome.themeAssets[f] === undefined;}).map(function(f){
       return el(rn.Image, {key:'xmb-theme-probe-' + token + '-' + f, pointerEvents:'none',
         source:{uri:theme.root + f}, onLoad:function(){xmbThemeAssetDone(token,f,true);},
@@ -2193,10 +2240,12 @@ var ztXmbNative = (() => {
       var arm = function(s){
         var attempt = ++deadline;
         clear();
-        if (stopped || status.current.playing || /background|inactive/i.test(String(s || ''))) return;
+        if (stopped || /background|inactive/i.test(String(s || ''))) return;
+        if (xmbThemeClockSync()) xmbNotify();
+        if (status.current.playing) return;
         status.current.timer = setTimeout(function(){
           status.current.timer=null;
-          if (!stopped && attempt === deadline && !status.current.playing) xmbThemeAssetDone(props.token,props.file,false);
+          if (!stopped && attempt === deadline && !status.current.playing) xmbThemeVideoStartFailed(props.token,props.epoch,props.file);
         },15000);
       };
       arm(AS && AS.currentState);
@@ -2205,12 +2254,12 @@ var ztXmbNative = (() => {
         stopped=true; status.current.mounted=false; clear();
         try { if (sub && sub.remove) sub.remove(); else if (AS && typeof AS.removeEventListener === 'function') AS.removeEventListener('change',arm); } catch (e) {}
       };
-    },[props.token,props.file]);
+    },[props.token,props.epoch,props.file]);
     return React.createElement(VideoWallpaper, {uri:props.uri,sound:false,suppressBgm:props.suppressBgm,
       onPlaying:function(){
         if (!status.current.mounted) return;
         status.current.playing=true; clear();
-        if (props.token !== xmbHome.themeToken || !xmbThemeActive() || xmbThemeCurrent().video !== props.file) return;
+        if (props.token !== xmbHome.themeToken || props.epoch !== xmbHome.themeVideoShownEpoch || !xmbThemeActive() || xmbHome.themeVideoFile !== props.file) return;
         if (xmbHome.introState === 'revealing') xmbIntroWaveUp('theme video playing');
         log('PS5XMB: THEME_VIDEO_PLAYING ' + props.file);
       }});
@@ -2227,7 +2276,7 @@ var ztXmbNative = (() => {
     var times = XMB_WAVE_TIMES.map(function(t){return {name:t[0], kind:'wave-time', time:t[1], iconAsset:'xmbweb_xmb_icon_022', subtitle:t[2], value:xmbHome.waveTime === t[1] ? tick : ''};});
     var themes = [['Classic','classic']].concat(Object.keys(XMB_THEMES).map(function(id){return [XMB_THEMES[id].name,id];})).map(function(t){return {
       name:t[0], kind:'theme-select', themeId:t[1], iconAsset:'xmbweb_xmb_icon_022', value:xmbHome.themeId === t[1] ? tick : '',
-      subtitle:t[1] === 'classic' ? 'Original XMB waves and icons.' : xmbHome.themeId === t[1] && xmbHome.themeFailed ? 'Theme assets unavailable. Using Classic; select again to retry.' : xmbHome.themeId === t[1] && !xmbHome.themeReady ? 'Loading theme assets. Using Classic while they load.' : t[1] === 'warhawk' ? 'Aircraft over shifting skies, with original Warhawk icons.' : 'Original anniversary wallpaper and category icons.'
+      subtitle:t[1] === 'classic' ? 'Original XMB waves and icons.' : xmbHome.themeId === t[1] && xmbHome.themeFailed ? 'Theme assets unavailable. Using Classic; select again to retry.' : xmbHome.themeId === t[1] && !xmbHome.themeReady ? 'Loading theme assets. Using Classic while they load.' : t[1] === 'warhawk' ? 'Day, evening and night skies follow the console clock, with original Warhawk icons.' : 'Original anniversary wallpaper and category icons.'
     };});
     var timeName = XMB_WAVE_TIMES.filter(function(t){return t[1] === xmbHome.waveTime;})[0];
     ts.children = [{name:'Theme', kind:'web-menu', iconAsset:'xmbweb_xmb_icon_022', waveMenu:'theme', children:themes,
@@ -2289,6 +2338,7 @@ var ztXmbNative = (() => {
     return true;
   }
   var xmbHome = {
+    themeVideoFile:'', themeVideoTarget:'', themeVideoProbe:'', themeVideoEpoch:0, themeVideoShownEpoch:0,
     themeId:'classic', themeReady:false, themeFailed:false, themeToken:0, themeAssets:{},
     fbToken: 0, fbKey: '', sfxPortOn: false, fbNative: false, musicVol: 60,
     animSpeed: 100, holdSpeed: 100, bgDelay: 100, startDelay: 0, waveMonth: 0, waveTime: 'auto', motion: 'ps3',   /* V52: PS3 motion = 200 ms at 100 % */   /* V51: wave colour 0 = Original (by month) | 1-12, day/night auto|day|night */   /* V38 defaults; bgDelay = focus-background delay in % of 1000 ms, startDelay = ms before a cursor move starts animating */
@@ -2777,7 +2827,7 @@ var ztXmbNative = (() => {
           AS.addEventListener('change', function (st) {
             xmbHome.appState = String(st);
             if (/background|inactive/i.test(String(st))) { xmbFocusEnd(); xmbSfxPort(false); log('PS5XMB: HOME_' + String(st).toUpperCase()); }
-            else { if (xmbHome.active) xmbSfxPort(true); log('PS5XMB: HOME_' + String(st).toUpperCase()); xmbRunningFetch(); if (xmbSfxConsole()) { xmbHome.homeSentAt = Date.now(); try { console.log('THEME-XMBHOME'); } catch (e) {} } }
+            else { if (xmbHome.active) xmbSfxPort(true); log('PS5XMB: HOME_' + String(st).toUpperCase()); xmbRunningFetch(); if (xmbSfxConsole()) { xmbHome.homeSentAt = Date.now(); try { console.log('THEME-XMBHOME'); } catch (e) {} } xmbThemeClockSync(); xmbNotify(); }
             xmbFocusFrameSync();   /* V66 */
           });
         } catch (e) {}
@@ -4689,7 +4739,7 @@ var ztXmbNative = (() => {
     xmbHome.introState = 'revealing'; xmbHome.introSwapAt = Date.now();
     log('PS5XMB: BOOT_INTRO swap to the wave (' + why + ')');
     xmbIntroTimer(function () { xmbIntroWaveUp('no play event'); }, XMB_INTRO_WAVE_WAIT);
-    if (xmbThemeActive() && !xmbThemeCurrent().video) xmbIntroWaveUp('static theme ready');
+    if (xmbThemeActive() && !xmbThemeHasVideo(xmbThemeCurrent())) xmbIntroWaveUp('static theme ready');
     xmbNotify();
   }
   /* the wave video plays: it rises out of the black, then the menus fade in */
@@ -4947,7 +4997,7 @@ var ztXmbNative = (() => {
     globalThis.__ps5xmbTest = { state: xmbHome, enabled: xmbEnabled, move: xmbMove,
       selected: xmbSelected, items: xmbItems, capture: xmbCapture, select: xmbSelect,
       options: xmbTriangle, back: xmbBack, rowY:xmbRowY, rowMetrics:xmbIconMetrics, designer:XMB_DESIGNER,
-      sound:xmbPlaySfx, playedLabel:xmbPlayedLabel, photosApply:xmbPhotosApply, videosApply:xmbVideosApply, prefsApply:xmbPrefsApply, waveMonthName:xmbWaveMonthName, introOn:xmbIntroOn, introSkip:xmbIntroSkip, introFinish:xmbIntroFinish, sysApply:xmbSysSettingsApply, nativeModel:xmbNativeModel, folderData:xmbFolderKbData, folderCreate:xmbFolderCreate, columnCreate:xmbColumnCreate, columnsApply:xmbColumnsApply, gameCat:function(){return XMB_GAME_CAT;},
+      sound:xmbPlaySfx, playedLabel:xmbPlayedLabel, photosApply:xmbPhotosApply, videosApply:xmbVideosApply, prefsApply:xmbPrefsApply, waveMonthName:xmbWaveMonthName, warhawkVideoName:xmbWarhawkVideoName, clockSubscribe:xmbClockSubscribe, introOn:xmbIntroOn, introSkip:xmbIntroSkip, introFinish:xmbIntroFinish, sysApply:xmbSysSettingsApply, nativeModel:xmbNativeModel, folderData:xmbFolderKbData, folderCreate:xmbFolderCreate, columnCreate:xmbColumnCreate, columnsApply:xmbColumnsApply, gameCat:function(){return XMB_GAME_CAT;},
       bgmHook:xmbBgmHook, bgmRequest:xmbBgmRequest,
       seedGames:function(rowData,allGames){T.rowData=rowData;T.allGames=allGames;
         xmbGamesCache={row:null,all:null,at:0,items:null};},
@@ -5004,8 +5054,26 @@ var ztXmbNative = (() => {
         prompt('confirm-yes','d_ps_cross','Yes'),
         prompt('confirm-cancel','d_ps_circle','Cancel')));
   }
+  // The existing clock repaint also checks time-based themes. No per-frame work
+  // or extra media timer is needed for local boundaries and clock corrections.
+  function xmbClockSubscribe(notify) {
+    var minuteTimer = null, alive = true;
+    function tick() { if (alive) { xmbThemeClockSync(); notify(); } }
+    var timer = setInterval(tick, 20000);
+    function scheduleMinute() {
+      if (!alive) return;
+      var until = 60000 - (Date.now() % 60000) + 40;
+      minuteTimer = setTimeout(function () {
+        if (!alive) return;
+        tick(); scheduleMinute();
+      }, until);
+    }
+    scheduleMinute();
+    return function(){alive=false; if (minuteTimer !== null) clearTimeout(minuteTimer); clearInterval(timer);};
+  }
   function XmbHomeLayer() {
     var React = T.React, rn = T.rn;
+    xmbThemeClockSync();
     if (++xmbHome.renderCalls <= 3)
       log('PS5XMB: COMPONENT_RENDER_ENTER call=' + xmbHome.renderCalls +
           ' React=' + !!React + ' Native=' + !!rn +
@@ -5070,35 +5138,18 @@ var ztXmbNative = (() => {
       log('PS5XMB: COMPONENT_EFFECT_MOUNTED copies=' + xmbLayers.length);
       xmbHome.listeners.push(notify);
       xmbTryActivate();
-      // Repaint the minute clock and selected game database periodically, not
-      // the wave frames (which are animated on the native render thread).
-      var timer = setInterval(notify, 20000);
-      // V83.20: resync at the next real local minute boundary. This avoids
-      // the clock showing the previous minute for up to 20 s after it changes.
-      var minuteTimer = null, alive = true;
-      function scheduleMinute() {
-        if (!alive) return;
-        var until = 60000 - (Date.now() % 60000) + 40;
-        minuteTimer = setTimeout(function () {
-          if (!alive) return;
-          notify();
-          scheduleMinute();
-        }, until);
-      }
-      scheduleMinute();
+      var stopClock = xmbClockSubscribe(notify);
       return function () {
-        alive = false;
-        if (minuteTimer !== null) clearTimeout(minuteTimer);
+        stopClock();
         var li = xmbLayers.indexOf(me.current);
         if (li >= 0) xmbLayers.splice(li, 1);
         me.current.on = false;
         xmbLayers.forEach(function (l) { if (l.bump) l.bump(); });     /* the next copy takes over drawing */
         log('PS5XMB: COMPONENT_EFFECT_UNMOUNTED copies=' + xmbLayers.length);
-        if (xmbLayers.length) { var lj = xmbHome.listeners.indexOf(notify); if (lj >= 0) xmbHome.listeners.splice(lj, 1); clearInterval(timer); return; }
+        if (xmbLayers.length) { var lj = xmbHome.listeners.indexOf(notify); if (lj >= 0) xmbHome.listeners.splice(lj, 1); return; }
         xmbHome.mounted = false; xmbHome.active = false; xmbFocusFrameSync();
         if (xmbHome.probeTimer) { clearTimeout(xmbHome.probeTimer); xmbHome.probeTimer = null; }
         if (xmbHome.watchdog) { clearTimeout(xmbHome.watchdog); xmbHome.watchdog = null; }
-        clearInterval(timer);
         var i = xmbHome.listeners.indexOf(notify);
         if (i >= 0) xmbHome.listeners.splice(i, 1);
         if (!xmbHome.listeners.length) xmbSfxPort(false);
@@ -5130,7 +5181,7 @@ var ztXmbNative = (() => {
       var index = Math.min(Math.max(0, xmbWebActiveIndex()), items.length - 1);
       var selected = items[index] || null, route = xmbRoute(selected);
       var frame = {position:'absolute',left:0,top:0,width:1920,height:1080,
-                   backgroundColor:xmbHome.active ? xmbThemeActive() && xmbThemeCurrent().video ? '#000000' : xmbWaveBackdrop() : 'transparent'};
+                   backgroundColor:xmbHome.active ? xmbThemeActive() && xmbThemeHasVideo(xmbThemeCurrent()) ? '#000000' : xmbWaveBackdrop() : 'transparent'};
       var children = [];
       if (xmbHome.active) children = children.concat(xmbThemePreload(el, rn));
       var activeTheme = xmbThemeActive() ? xmbThemeCurrent() : null;
@@ -5145,9 +5196,10 @@ var ztXmbNative = (() => {
         children.push(el(rn.View, {key:'xmb-theme-contrast', pointerEvents:'none',
           style:{position:'absolute',left:0,top:0,width:1920,height:1080,backgroundColor:'rgba(0,0,0,0.38)'}}));
       }
-      if (xmbHome.active && activeTheme && activeTheme.video && typeof VideoWallpaper === 'function' && !xmbIntroHoldsVideo() && !capPlaying)
-        children.push(el(XmbThemeVideo, {key:'xmb-theme-video-' + xmbHome.themeToken,token:xmbHome.themeToken,file:activeTheme.video,
-          uri:'http://127.0.0.1:4445/v/' + activeTheme.video,suppressBgm:!xmbHome.fbPlaying}));
+      if (xmbHome.active && xmbThemeHasVideo(activeTheme) && typeof VideoWallpaper === 'function' && !xmbIntroHoldsVideo() && !capPlaying)
+        children.push(el(XmbThemeVideo, {key:'xmb-theme-video-' + xmbHome.themeToken + '-' + xmbHome.themeVideoFile,
+          token:xmbHome.themeToken,epoch:xmbHome.themeVideoShownEpoch,file:xmbHome.themeVideoFile,
+          uri:'http://127.0.0.1:4445/v/' + xmbHome.themeVideoFile,suppressBgm:!xmbHome.fbPlaying}));
       /* V34 background = xmb-web's wave: day / night palette exactly as xmb-web picks it (night before 06:00 and from 18:00). */
       if (xmbHome.active && !xmbThemeActive()) {
         /* V68: the wave that plays changes only through xmbWaveSwapStart (fade to black, swap, fade in) */

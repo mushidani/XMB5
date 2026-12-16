@@ -6,16 +6,29 @@ and icons, including the saved Colour and Day/Night choices.
 
 ## Warhawk Dynamic
 
-Warhawk uses a looping video and eight category icons. Place a silent H.264
-MP4 at `/user/data/XMB5/xmbwaves/XMB5_Wave_Warhawk.mp4`. The tested format is
-1920 × 1080 at 30 fps with 4:2:0 chroma and fast start. Put the eight PNGs
+Starting with nick.8, Warhawk chooses a sky using the console's local clock.
+It checks the time when selected, while Home is open and when Home resumes.
+Classic's Colour and Day/Night options apply only to the original waves.
+Place the three silent H.264 clips in `/user/data/XMB5/xmbwaves/`.
+
+| Local time | Active clip |
+| --- | --- |
+| 06:00 to 17:59 | `XMB5_Wave_Warhawk_Day.mp4` |
+| 18:00 to 19:59 | `XMB5_Wave_Warhawk_Evening.mp4` |
+| 20:00 to 05:59 | `XMB5_Wave_Warhawk_Night.mp4` |
+
+All three clips use 1920 × 1080 at 30 fps with 4:2:0 chroma and fast start.
+The earlier nick.7 release used a single `XMB5_Wave_Warhawk.mp4` file.
+Keep that file if you still use the older build. Put the eight PNGs
 listed below in `/user/data/XMB5/Themes/Warhawk/assets/icons/` using the same
 filenames. The saved theme ID is `warhawk`.
 
 Our local adaptation renders two aircraft from the original meshes, textures
-and keyframes. The 94-second loop slows the closest passes and cycles through
-day, sunset and night on a fixed timeline. Lighting and cloud movement are
-recreated. XMB5 retains its own menu sounds and leaves PS3 scene scripts unused.
+and keyframes. Each 94-second loop keeps one sky throughout. Both aircraft
+advance through their original flight paths at a constant playback rate,
+including during close passes. Perspective and banking still affect how fast
+each plane moves across the screen. XMB5 handles playback automatically and
+keeps its own menu sounds. The clips contain no audio or PS3 scripts.
 
 A missing icon uses the usual XMB5 artwork. If the video is unavailable or
 playback fails to start within 15 seconds of mounting the player, Classic
