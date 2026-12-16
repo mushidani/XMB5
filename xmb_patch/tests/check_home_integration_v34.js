@@ -39,7 +39,8 @@ const suite = `
   // the renderer's richer Animated fake (timing/loop/sequence/Image) -- the upstream fake has Value/add/multiply/interpolate
   const sfxCalls = [];
   const portCalls = [];
-  globalThis.fetch = (u) => { u=String(u); if (/kind=(warm|sleep)/.test(u)) portCalls.push(u); else if (/xmb-sfx/.test(u)) sfxCalls.push(u); return Promise.resolve({ok:true, text:()=>Promise.resolve('ok')}); };
+  const prefCalls = [];
+  globalThis.fetch = (u) => { u=String(u); if (/kind=(warm|sleep)/.test(u)) portCalls.push(u); else if (/xmb-sfx/.test(u)) sfxCalls.push(u); else if (/xmb-prefs[?]/.test(u)) prefCalls.push(u); return Promise.resolve({ok:true, text:()=>Promise.resolve('ok')}); };
   const lastSfx = () => (sfxCalls[sfxCalls.length-1]||'').replace(/^.*kind=/,'');
   const RN = req(1);
   Object.assign(RN.Animated, { Image:'Animated.Image',
@@ -367,6 +368,138 @@ const suite = `
   assert.equal(test.waveMonthName().slice(-8), '_Day.mp4'); assert.equal(test.state.animSpeed, 100, 'V61: animation speed fixed at 100 %'); assert.equal(test.state.waveMonth, 0);
   test.state.animSpeed = 115; test.state.waveTime = 'auto'; test.prefsApply('');
   test.state.webStack = [];
+  // The anniversary theme validates its whole asset set, without changing personal organization.
+  {
+    const saved = {columns:test.state.columns, folders:test.state.folders, catOv:test.state.catOv, barOrder:test.state.barOrder};
+    test.state.columns = [
+      {id:'theme_store',name:'PlayStation Store',icon:'xmbweb_playstation_store',ids:[initialGames[0].id]},
+      {id:'theme_friends',name:'Friends',icon:'xmbweb_xmb_icon_007',ids:[]}
+    ];
+    test.state.folders = [{id:'theme_sega',name:'Sega',ids:[]}];
+    test.state.catOv = {game:{icon:'xmbweb_xmb_icon_005'},photo:{icon:'file:///user/data/XMB5/xmbicons/my-photo.png'},network:{icon:'xmbweb_xmb_icon_psn'}};
+    test.state.barOrder = null; test.state.columnsVer++; test.state.foldersVer++; test.columnsApply();
+    const organization = JSON.stringify([test.state.columns,test.state.folders,test.state.catOv]);
+    test.state.category=categoryIndex('settings'); test.state.cursor[categoryIndex('settings')]=1; test.select();
+    assert.deepEqual(test.items().map(i=>i.name), ['Theme','Colour','Day/Night']);
+    test.state.webStack[0].cursor=0; test.select();
+    assert.deepEqual(test.items().map(i=>i.name), ['Classic','PlayStation 20th Anniversary']);
+    test.state.webStack[1].cursor=1; test.select();
+    assert.equal(test.state.themeId,'ps20th');
+    assert(prefCalls.some(u=>u.endsWith('key=themeId&value=ps20th')), 'selection saves through ordinary XMB preferences');
+    const renderer = tree => find(tree,n=>typeof n.type==='function' && n.props.key==='xmb-native')[0];
+    const classicRenderer=renderer(test.renderForTest()); assert(classicRenderer);
+    const classicFriends=classicRenderer.props.model.cats.find(c=>c.id==='col_theme_friends').getItems()[0];
+    const probes = () => find(test.renderForTest(),n=>n.type==='Image' && String(n.props.key||'').startsWith('xmb-theme-probe-'));
+    const first = probes(); assert.equal(first.length,9,'wallpaper and all eight category icons are checked');
+    first.slice(0,-1).forEach(n=>n.props.onLoad());
+    assert(!test.state.themeReady,'partial asset availability keeps Classic');
+    assert.equal(renderer(test.renderForTest()).props.key,classicRenderer.props.key,'partial loads do not remount the current renderer');
+    first[first.length-1].props.onLoad();
+    assert(test.state.themeReady,'complete asset set activates the theme');
+    assert.equal(test.selected().name,'PlayStation 20th Anniversary','asset completion retains the theme selection');
+    const themedFrame=test.renderForTest(), themedRenderer=renderer(themedFrame);
+    assert.equal(themedRenderer.props.key,classicRenderer.props.key,'theme changes keep the renderer mounted');
+    assert.deepEqual([themedRenderer.props.model.ci,themedRenderer.props.model.sel], [classicRenderer.props.model.ci,classicRenderer.props.model.sel],'presentation update retains category and selections');
+    assert.strictEqual(test.nativeModel().cats,themedRenderer.props.model.cats,'unchanged theme reuses its category model');
+    const themedFriendsCat=themedRenderer.props.model.cats.find(c=>c.id==='col_theme_friends');
+    const themedFriends=themedFriendsCat.getItems()[0];
+    assert.notStrictEqual(themedFriends,classicFriends,'changed item icon has a distinct identity for the renderer WeakMap');
+    assert.strictEqual(themedFriendsCat.getItems()[0],themedFriends,'repeated renders reuse the mapped item');
+    assert.equal(classicFriends.iconAsset,'xmbweb_xmb_icon_007','original catalog item is unchanged');
+    assert.equal(themedFriends.iconAsset,'file:///user/data/XMB5/Themes/PS20th/assets/icons/icon_friend.png');
+    { const originalStack=test.state.webStack;
+      test.state.webStack=[{name:'Presentation fixture',entries:[classicFriends],cursor:0}];
+      assert.strictEqual(test.nativeModel().stack[0].entries[0],themedFriends,'submenu entries use the same cached presentation clone');
+      assert.strictEqual(test.state.webStack[0].entries[0],classicFriends,'stored submenu entries remain original');
+      test.state.webStack=originalStack; }
+    // Exercise the bundled View/adopt path with a persistent React ref. It must
+    // change the memoized icon prop without allocating another controller/pulse.
+    { const react=req(3), oldRef=react.useRef, oldLoop=RN.Animated.loop, ref={current:null}; let loops=0;
+      react.useRef=()=>ref; RN.Animated.loop=(...args)=>{loops++;return oldLoop(...args);};
+      try {
+        const before=classicRenderer.type(classicRenderer.props), ctl=before.props.controller;
+        const focused=JSON.stringify([ctl.state.ci,ctl.state.sel,ctl.state.stack.map(f=>f.idx)]);
+        const category=ctl.categories.find(c=>c.id==='game'), originalIcon=category.icon;
+        const after=themedRenderer.type(themedRenderer.props);
+        assert.strictEqual(after.props.controller,ctl,'theme update retains the live controller');
+        assert.equal(after.props.key,before.props.key,'inner renderer generation is unchanged');
+        assert.notEqual(category.icon,originalIcon,'category icon prop changes so CatItem memo is invalidated');
+        assert.equal(category.icon,'file:///user/data/XMB5/Themes/PS20th/assets/icons/icon_game.png');
+        const restored=classicRenderer.type(classicRenderer.props);
+        assert.strictEqual(restored.props.controller,ctl); assert.equal(category.icon,originalIcon);
+        assert.equal(JSON.stringify([ctl.state.ci,ctl.state.sel,ctl.state.stack.map(f=>f.idx)]),focused);
+        assert.equal(loops,1,'Classic/theme/Classic allocates only the initial pulse controller');
+      } finally { react.useRef=oldRef; RN.Animated.loop=oldLoop; }
+    }
+    const themedLayers=flat(themedFrame.props.children);
+    const backgroundAt=themedLayers.findIndex(n=>String(n.props.key||'').startsWith('xmb-theme-background-'));
+    const scrimAt=themedLayers.findIndex(n=>n.props.key==='xmb-theme-contrast');
+    const uiAt=themedLayers.findIndex(n=>n.props.key==='xmb-native-box');
+    assert(backgroundAt>=0 && scrimAt>backgroundAt && uiAt>scrimAt,'contrast layer sits above the wallpaper and below all XMB content');
+    assert.equal(themedLayers[scrimAt].props.style.backgroundColor,'rgba(0,0,0,0.38)');
+    const themed = expand(themedFrame);
+    const sources = find(themed,n=>n.type==='Image').map(n=>String(n.props.source&&n.props.source.uri));
+    assert(sources.includes('file:///user/data/XMB5/Themes/PS20th/assets/wallpaper.jpg'));
+    assert(sources.includes('file:///user/data/XMB5/Themes/PS20th/assets/icons/icon_game.png'),'saved canonical Game override is themed');
+    assert(sources.includes('file:///user/data/XMB5/Themes/PS20th/assets/icons/icon_friend.png'),'custom Friends column uses its themed canonical icon');
+    assert(sources.includes('file:///user/data/XMB5/xmbicons/my-photo.png'),'personal PNG override survives');
+    assert(sources.some(u=>u.includes('/XMBUI/xmbweb_playstation_store')) && sources.some(u=>u.includes('/XMBUI/xmbweb_xmb_icon_psn')),'Store and unrelated PSN icons remain original');
+    assert(!find(test.renderForTest(),n=>n.type && n.type.name==='VideoWallpaper').length,'static theme replaces the wave video');
+    assert.equal(JSON.stringify([test.state.columns,test.state.folders,test.state.catOv]),organization);
+    test.state.webStack[1].cursor=0; test.select();
+    first.forEach(n=>{n.props.onLoad();n.props.onError();});
+    assert.equal(test.state.themeId,'classic'); assert(!test.state.themeReady && !test.state.themeFailed,'late callbacks cannot alter Classic');
+    const restoredFrame=test.renderForTest();
+    assert.equal(renderer(restoredFrame).props.key,classicRenderer.props.key,'Classic restores its icons without remounting');
+    assert.equal(renderer(restoredFrame).props.model.cats.find(c=>c.id==='game').asset,'xmbweb_xmb_icon_005');
+    assert.strictEqual(renderer(restoredFrame).props.model.cats.find(c=>c.id==='col_theme_friends').getItems()[0],classicFriends,'Classic restores original item references');
+    assert(!find(restoredFrame,n=>n.props.key==='xmb-theme-contrast').length,'Classic has no theme contrast layer');
+    assert.equal(test.selected().name,'Classic','returning to Classic retains submenu focus');
+    assert(find(test.renderForTest(),n=>n.type && n.type.name==='VideoWallpaper').length,'Classic restores the wave');
+    test.state.webStack[1].cursor=1; test.select();
+    const failed = probes(); failed[2].props.onError(); failed.forEach(n=>n.props.onLoad());
+    assert(test.state.themeFailed && !test.state.themeReady,'one missing category icon keeps the whole theme in Classic');
+    assert(test.selected().subtitle.includes('Using Classic'));
+    test.select(); const retry = probes();
+    failed.forEach(n=>n.props.onError());
+    retry.forEach(n=>n.props.onLoad()); assert(test.state.themeReady,'explicit retry is isolated from stale failures');
+    const wallpaper = find(test.renderForTest(),n=>n.type==='Image' && String(n.props.key||'').startsWith('xmb-theme-background-'))[0];
+    wallpaper.props.onError(); assert(test.state.themeFailed && !test.state.themeReady,'wallpaper failure after preload restores Classic');
+    assert.equal(renderer(test.renderForTest()).props.key,classicRenderer.props.key,'asset failure keeps the renderer mounted while retaining the saved choice');
+    assert.equal(test.state.themeId,'ps20th');
+    test.state.webStack=[]; test.state.category=categoryIndex('game'); test.state.cursor[categoryIndex('game')]=1;
+    const selection=test.selected();
+    test.prefsApply('themeId=ps20th\\n'); probes().forEach(n=>n.props.onLoad());
+    assert(test.state.themeReady && test.selected()===selection,'persisted theme applies without moving the selected item');
+    test.prefsApply('themeId=unknown\\n'); assert.equal(test.state.themeId,'classic');
+    assert(test.selected()===selection,'unknown saved theme safely retains selection in Classic');
+    // A saved theme can arrive while the existing intro owns the video player.
+    test.state.introState=null;
+    const bootTimers=timers.length; test.renderForTest();
+    assert.equal(test.state.introState,'playing');
+    test.prefsApply('themeId=ps20th\\n'); probes().forEach(n=>n.props.onLoad());
+    assert.equal(test.state.introState,'playing','asset loading does not interrupt the intro');
+    timers.slice(bootTimers).find(t=>t.delay===3500).cb();
+    assert(test.state.introState==='revealing' && test.state.introWaveUp,'ready static wallpaper releases the intro cover without a video play event');
+    test.introFinish('theme test');
+    // A prior Classic wave transition may finish after a static theme is chosen.
+    test.prefsApply('themeId=classic\\n'); test.state.waveShown='fixture-old.mp4'; test.state.waveSwapping=null;
+    const savedWaveMonth=test.state.waveMonth, savedWaveTime=test.state.waveTime, savedFetch=globalThis.fetch;
+    const immediate=v=>({then:fn=>immediate(fn(v)),catch:()=>immediate(v)});
+    globalThis.fetch=(u,o)=>String(u).includes('XMB5_Wave_11_Day.mp4') ? immediate({status:206}) : savedFetch(u,o);
+    test.prefsApply('waveMonth=11\\nwaveTime=day\\n');
+    const waveTimers=timers.length; test.renderForTest(); globalThis.fetch=savedFetch;
+    const pendingWave=timers.slice(waveTimers).find(t=>t.delay===270); assert(pendingWave);
+    test.prefsApply('themeId=ps20th\\n'); probes().forEach(n=>n.props.onLoad());
+    pendingWave.cb();
+    assert(!find(test.renderForTest(),n=>n.type && n.type.name==='VideoWallpaper').length,'delayed wave swap cannot replace static wallpaper');
+    test.prefsApply('themeId=classic\\n');
+    const resumedWave=find(test.renderForTest(),n=>n.type && n.type.name==='VideoWallpaper')[0]; assert(resumedWave);
+    resumedWave.props.onPlaying();
+    assert.equal(test.state.waveSwapping,null,'returning to Classic finishes the prior transition normally');
+    test.state.waveMonth=savedWaveMonth; test.state.waveTime=savedWaveTime;
+    Object.assign(test.state,saved); test.state.columnsVer++; test.state.foldersVer++; test.columnsApply();
+  }
   test.state.category = test.gameCat();
 
   // ---- submenu: Right/X enters xmb-web children, Left/Circle leaves; the renderer shows the child column
@@ -486,9 +619,9 @@ const suite = `
   assert(test.state.motion==='ps3' && test.state.soundMode==='ps3' && test.state.bootIntro!=='off' && test.state.startDelay===0, 'V61: old saved values ignored');
   assert.equal(test.state.waveMonth, 3, 'V61: the wave colour is still saved');
   test.state.waveMonth = 0;
-  // ---- V61: Theme Settings = Colour + Day/Night
+  // ---- Theme Settings retains Classic wave options beside the theme picker.
   test.state.cursor[categoryIndex('settings')]=test.items().findIndex(i=>i.name==='Theme Settings'); test.select();
-  assert.deepStrictEqual(test.items().map(i=>i.name), ['Colour','Day/Night'], 'V61 Theme Settings');
+  assert.deepStrictEqual(test.items().map(i=>i.name), ['Theme','Colour','Day/Night'], 'Theme Settings');
   test.state.webStack=[];
   // ---- V61: System Settings = PS5 Settings + read-only information
   test.state.category = categoryIndex('settings'); test.state.cursor[categoryIndex('settings')]=0; test.state.webStack=[];

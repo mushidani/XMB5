@@ -2091,6 +2091,74 @@ var ztXmbNative = (() => {
    * console (ZT_DIR/PS5XMB_settings.txt) with the other XMB settings. */
   var XMB_MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
   var XMB_WAVE_TIMES = [['Automatic','auto','As on the PS3: day from 02:35 to 19:25, night the rest of the time.'],['Day','day','Always the day wave.'],['Night','night','Always the night wave.']];
+  var XMB_PS20TH_ROOT = 'file://' + ZT + 'Themes/PS20th/assets/';
+  var XMB_PS20TH_ICONS = {
+    xmbweb_xmb_icon_000:'icon_user', xmbweb_xmb_icon_001:'icon_setting',
+    xmbweb_xmb_icon_002:'icon_photo', xmbweb_xmb_icon_003:'icon_music',
+    xmbweb_xmb_icon_004:'icon_video', xmbweb_xmb_icon_005:'icon_game',
+    xmbweb_xmb_icon_006:'icon_network', xmbweb_xmb_icon_007:'icon_friend'
+  };
+  var XMB_PS20TH_FILES = ['wallpaper.jpg'].concat(Object.keys(XMB_PS20TH_ICONS).map(function(k){return 'icons/' + XMB_PS20TH_ICONS[k] + '.png';}));
+  function xmbThemeActive() { return xmbHome.themeId === 'ps20th' && xmbHome.themeReady && !xmbHome.themeFailed; }
+  function xmbThemeIcon(name) {
+    var icon = XMB_PS20TH_ICONS[String(name || '').replace(/_(m|s)$/, '')];
+    return xmbThemeActive() && icon ? XMB_PS20TH_ROOT + 'icons/' + icon + '.png' : name;
+  }
+  // Presentation-only copies let the renderer's memoized icon props change without
+  // replacing its controller or changing catalog entries and saved organization.
+  var xmbThemeItemCache = typeof WeakMap === 'function' ? new WeakMap() : null;
+  function xmbThemeItem(raw) {
+    if (!raw || typeof raw !== 'object') return raw;
+    var icon = xmbThemeIcon(raw.iconAsset);
+    if (icon === raw.iconAsset) return raw;
+    var hit = xmbThemeItemCache && xmbThemeItemCache.get(raw), keys = Object.keys(raw);
+    if (hit && hit.iconAsset === icon && Object.keys(hit).length === keys.length &&
+        keys.every(function(k){return k === 'iconAsset' || hit[k] === raw[k];})) return hit;
+    var shown = Object.assign({}, raw, {iconAsset:icon});
+    if (xmbThemeItemCache) xmbThemeItemCache.set(raw, shown);
+    return shown;
+  }
+  function xmbThemeItems(items) {
+    if (!xmbThemeActive()) return items;
+    var shown = null;
+    items.forEach(function(raw, i){
+      var item = xmbThemeItem(raw);
+      if (item !== raw) { if (!shown) shown = items.slice(); shown[i] = item; }
+    });
+    return shown || items;
+  }
+  function xmbThemeSet(id, save) {
+    id = id === 'ps20th' ? id : 'classic';
+    if (xmbHome.themeId !== id || xmbHome.themeFailed) {
+      xmbHome.themeId = id; xmbHome.themeReady = false; xmbHome.themeFailed = false;
+      xmbHome.themeAssets = {}; xmbHome.themeToken++;
+    }
+    if (save) xmbPrefSave('themeId', id);
+    xmbWaveMenus(); xmbNotify();
+  }
+  function xmbThemeAssetDone(token, file, ok) {
+    if (xmbHome.themeId !== 'ps20th' || token !== xmbHome.themeToken || xmbHome.themeFailed) return;
+    if (!ok) {
+      xmbHome.themeFailed = true; xmbHome.themeReady = false;
+      log('PS5XMB: THEME_ASSET_UNAVAILABLE ' + file + '; using Classic');
+    } else {
+      if (xmbHome.themeAssets[file]) return;
+      xmbHome.themeAssets[file] = true;
+      xmbHome.themeReady = XMB_PS20TH_FILES.every(function(f){return xmbHome.themeAssets[f];});
+      if (xmbHome.themeReady && xmbHome.introState === 'revealing') xmbIntroWaveUp('static theme ready');
+    }
+    xmbWaveMenus(); xmbNotify();
+  }
+  function xmbThemePreload(el, rn) {
+    if (xmbHome.themeId !== 'ps20th' || xmbHome.themeReady || xmbHome.themeFailed || !rn.Image) return [];
+    var token = xmbHome.themeToken;
+    return XMB_PS20TH_FILES.filter(function(f){return !xmbHome.themeAssets[f];}).map(function(f){
+      return el(rn.Image, {key:'xmb-theme-probe-' + token + '-' + f, pointerEvents:'none',
+        source:{uri:XMB_PS20TH_ROOT + f}, onLoad:function(){xmbThemeAssetDone(token,f,true);},
+        onError:function(){xmbThemeAssetDone(token,f,false);},
+        style:{position:'absolute',left:0,top:0,width:1,height:1,opacity:0}});
+    });
+  }
   function xmbThemeSettings() {
     var st = XMB_WEB_NATIVE_CATEGORIES.filter(function(c){return c.id==='settings';})[0];
     return st ? st.entries.filter(function(e){return e.name==='Theme Settings';})[0] || null : null;
@@ -2101,17 +2169,23 @@ var ztXmbNative = (() => {
     var colour = [{name:'Original', kind:'wave-month', month:0, iconAsset:'xmbweb_xmb_icon_022', subtitle:'The colour changes every month, as on the PS3.', value:xmbHome.waveMonth === 0 ? tick : ''}]
       .concat(XMB_MONTH_NAMES.map(function(n, i){return {name:n, kind:'wave-month', month:i + 1, iconAsset:'xmbweb_xmb_icon_022', subtitle:'Always the ' + n + ' colour.', value:xmbHome.waveMonth === i + 1 ? tick : ''};}));
     var times = XMB_WAVE_TIMES.map(function(t){return {name:t[0], kind:'wave-time', time:t[1], iconAsset:'xmbweb_xmb_icon_022', subtitle:t[2], value:xmbHome.waveTime === t[1] ? tick : ''};});
+    var themes = [['Classic','classic'],['PlayStation 20th Anniversary','ps20th']].map(function(t){return {
+      name:t[0], kind:'theme-select', themeId:t[1], iconAsset:'xmbweb_xmb_icon_022', value:xmbHome.themeId === t[1] ? tick : '',
+      subtitle:t[1] === 'classic' ? 'Original XMB waves and icons.' : xmbHome.themeId === 'ps20th' && xmbHome.themeFailed ? 'Theme assets unavailable. Using Classic; select again to retry.' : xmbHome.themeId === 'ps20th' && !xmbHome.themeReady ? 'Loading theme assets. Using Classic while they load.' : 'Original anniversary wallpaper and category icons.'
+    };});
     var timeName = XMB_WAVE_TIMES.filter(function(t){return t[1] === xmbHome.waveTime;})[0];
-    ts.children = ts.children.filter(function(e){ return e.name === 'Colour' || e.name === 'Day/Night'; }).map(function(e){   /* V61: only these two */
+    ts.children = [{name:'Theme', kind:'web-menu', iconAsset:'xmbweb_xmb_icon_022', waveMenu:'theme', children:themes,
+      value:xmbHome.themeId === 'ps20th' ? 'PlayStation 20th Anniversary' : 'Classic'}].concat(ts.children.filter(function(e){ return e.name === 'Colour' || e.name === 'Day/Night'; }).map(function(e){
       if (e.name === 'Colour') return {name:'Colour', kind:'web-menu', iconAsset:e.iconAsset, waveMenu:'month', children:colour,
         subtitle:'Sets the colour of the background (Original changes every month).', value:xmbHome.waveMonth ? XMB_MONTH_NAMES[xmbHome.waveMonth - 1] : 'Original'};
       if (e.name === 'Day/Night') return {name:'Day/Night', kind:'web-menu', iconAsset:e.iconAsset, waveMenu:'time', children:times,
         subtitle:'Sets the time-of-day lighting of the background.', value:timeName ? timeName[0] : 'Automatic'};
       return e;
-    });
+    }));
     /* open menus follow (new rows -> the renderer shows the new tick / value) */
     xmbHome.webStack.forEach(function(f){
       if (f.name === 'Theme Settings') f.entries = ts.children;
+      else if (f.waveMenu === 'theme') f.entries = themes;
       else if (f.waveMenu === 'month') f.entries = colour;
       else if (f.waveMenu === 'time') f.entries = times;
     });
@@ -2126,6 +2200,7 @@ var ztXmbNative = (() => {
       if (!m) return;
       var k = m[1], v = m[2], n = Number(v);
       if (k === 'waveMonth' && n >= 0 && n <= 12 && Math.floor(n) === n) xmbHome.waveMonth = n;
+      else if (k === 'themeId') xmbThemeSet(v, false);
       else if (k === 'waveTime' && /^(auto|day|night)$/.test(v)) xmbHome.waveTime = v;
       else if (k === 'gameSort' && /^(date|format|az|za|custom)$/.test(v) && v !== xmbHome.gameSort) { xmbHome.gameSort = v; xmbGamesResort(); }   /* V63; V74 custom */
       /* V61: everything else is fixed (PS3 motion and sounds, 100 % speeds, 0 ms start delay, music volume 60, boot animation on):
@@ -2158,6 +2233,7 @@ var ztXmbNative = (() => {
     return true;
   }
   var xmbHome = {
+    themeId:'classic', themeReady:false, themeFailed:false, themeToken:0, themeAssets:{},
     fbToken: 0, fbKey: '', sfxPortOn: false, fbNative: false, musicVol: 60,
     animSpeed: 100, holdSpeed: 100, bgDelay: 100, startDelay: 0, waveMonth: 0, waveTime: 'auto', motion: 'ps3',   /* V52: PS3 motion = 200 ms at 100 % */   /* V51: wave colour 0 = Original (by month) | 1-12, day/night auto|day|night */   /* V38 defaults; bgDelay = focus-background delay in % of 1000 ms, startDelay = ms before a cursor move starts animating */
     visible: APP === 'home' && !PLAIN && !!THEME.xmbHomeOn,
@@ -4112,6 +4188,7 @@ var ztXmbNative = (() => {
     if (item.kind === 'user') return true;   /* V79: the users are only shown (no switching) */
     if ((item.kind === 'photo' || item.kind === 'video') && !xmbHome.optionsOpen) { xmbHome.viewer = true; xmbPlaySfx('decide'); xmbNotify(); return true; }   /* V78: + videos */
     if (item.kind === 'none') { xmbPlaySfx('ng'); return true; }
+    if (item.kind === 'theme-select') { xmbThemeSet(item.themeId, true); xmbPlaySfx('ok'); return true; }
     if (item.kind === 'xmb-folder' && !(item.children && item.children.length)) { xmbPlaySfx('ng'); return true; }   /* V68: an empty folder */
     log('PS5XMB: INPUT_SELECT ' + item.kind + ':' + String(item.id || item.name));
     if (xmbWebEnter(item)) return true;
@@ -4556,6 +4633,7 @@ var ztXmbNative = (() => {
     xmbHome.introState = 'revealing'; xmbHome.introSwapAt = Date.now();
     log('PS5XMB: BOOT_INTRO swap to the wave (' + why + ')');
     xmbIntroTimer(function () { xmbIntroWaveUp('no play event'); }, XMB_INTRO_WAVE_WAIT);
+    if (xmbThemeActive()) xmbIntroWaveUp('static theme ready');
     xmbNotify();
   }
   /* the wave video plays: it rises out of the black, then the menus fade in */
@@ -4758,19 +4836,24 @@ var ztXmbNative = (() => {
       if (typeof probe.interpolate!=='function') throw new Error('Animated.Value.interpolate missing');
       xmbNativeInstance = ztXmbNative.create({React:React, rn:rn, log:function(m){log('PS5XMB: '+m);},
         fontSize:fontSize, glow:XMB_NATIVE_OPTS.glow, noPulse:!(A.loop&&A.sequence),
-        assetUri:function(name){return 'file://'+ZT_ASSETS+'XMBUI/'+name+'.png';},
+        assetUri:function(name){return 'file://' + ZT_ASSETS + 'XMBUI/' + name + '.png';},
         onLayout:function(kind,e){xmbLayout(kind,e);}, playedLabel:xmbPlayedLabel, badge:xmbBadge, onDwell:xmbFocusDwell, onDwellEnd:xmbFocusEnd, artCheck:xmbArtCheck, glowFor:xmbGlowFor, iconLevels:xmbIconLevels});
       log('PS5XMB: V33_XMBWEB_EXACT_RENDERER_READY');
     } catch (e) { xmbNativeFailed = true; log('PS5XMB: V33_RENDERER_FAILED '+String(e)); }
     return xmbNativeInstance;
   }
   var xmbNativeCats = null;
+  var xmbNativeTheme = '';
   function xmbNativeModel() {
-    if (!xmbNativeCats) xmbNativeCats = XMB_WEB_NATIVE_CATEGORIES.map(function(c,ci){
-      return {id:c.id,name:c.name,asset:c.asset,getItems:function(){return xmbCategoryItems(ci);}};
-    });
+    var theme = xmbThemeActive() ? 'ps20th' : 'classic';
+    if (!xmbNativeCats || xmbNativeTheme !== theme) {
+      xmbNativeTheme = theme;
+      xmbNativeCats = XMB_WEB_NATIVE_CATEGORIES.map(function(c,ci){
+        return {id:c.id,name:c.name,asset:xmbThemeIcon(c.asset),getItems:function(){return xmbThemeItems(xmbCategoryItems(ci));}};
+      });
+    }
     return {speed:100/xmbHome.animSpeed, motion:xmbHome.motion, startDelay:xmbHome.startDelay, dwell:Math.round(1000*xmbHome.bgDelay/100), ci:xmbHome.category, sel:xmbHome.cursor, cats:xmbNativeCats,
-      stack:xmbHome.webStack.map(function(f){return {entries:f.entries,cursor:f.cursor,name:f.name};}),
+      stack:xmbHome.webStack.map(function(f){return {entries:xmbThemeItems(f.entries),cursor:f.cursor,name:f.name};}),
       /* V62: the PS3 Triangle panel and Information screen are drawn by the renderer (it slides the XMB with them) */
       opt:xmbHome.optionsOpen ? [{items:xmbOptionItems(), idx:xmbHome.optionsCursor}].concat(xmbHome.optionsSub ? [{items:xmbSubItems(xmbHome.optionsSub), idx:xmbHome.optionsSub.cursor, at:xmbHome.optionsSub.at}] : []) : [],
       info:xmbHome.infoOpen ? xmbInfoModel() : null};
@@ -4993,8 +5076,19 @@ var ztXmbNative = (() => {
       var frame = {position:'absolute',left:0,top:0,width:1920,height:1080,
                    backgroundColor:xmbHome.active ? xmbWaveBackdrop() : 'transparent'};
       var children = [];
+      if (xmbHome.active) children = children.concat(xmbThemePreload(el, rn));
+      if (xmbHome.active && xmbThemeActive() && rn.Image) {
+        var themeToken = xmbHome.themeToken;
+        children.push(el(rn.Image, {key:'xmb-theme-background-' + themeToken, pointerEvents:'none',
+          source:{uri:XMB_PS20TH_ROOT + 'wallpaper.jpg'}, resizeMode:'cover',
+          onError:function(){xmbThemeAssetDone(themeToken,'wallpaper.jpg',false);},
+          style:{position:'absolute',left:0,top:0,width:1920,height:1080}}));
+        // The bundled renderer uses light text; keep it legible on this pale wallpaper.
+        children.push(el(rn.View, {key:'xmb-theme-contrast', pointerEvents:'none',
+          style:{position:'absolute',left:0,top:0,width:1920,height:1080,backgroundColor:'rgba(0,0,0,0.38)'}}));
+      }
       /* V34 background = xmb-web's wave: day / night palette exactly as xmb-web picks it (night before 06:00 and from 18:00). */
-      if (xmbHome.active) {
+      if (xmbHome.active && !xmbThemeActive()) {
         /* V68: the wave that plays changes only through xmbWaveSwapStart (fade to black, swap, fade in) */
         var waveTarget = xmbWaveTarget();
         if (!xmbHome.waveShown || xmbIntroOn()) xmbHome.waveShown = waveTarget;
