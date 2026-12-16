@@ -10,6 +10,8 @@ Revision `1.0-beta-nick.2` adds **Network → Internet Browser**, linked to the 
 
 A live check on firmware **12.70** launched ProsperoWeb from XMB, rendered DuckDuckGo over HTTPS, edited and submitted an address with the controller keyboard, and scrolled the page. Closing the app through the native PS Switcher returned to the same Network selection. These results cover those actions in the tested session.
 
+Revision `1.0-beta-nick.3` shows **Nothing here yet.** with the configured icon in empty custom categories. This supports an empty Friends section while its content is undecided.
+
 The stock focus outline follows XMB visibility through the existing UI callbacks even when the optional tick callback is unavailable. Hiding it in XMB and restoring selection in native Settings and Control Center were verified on firmware 12.70. See [Building](docs/BUILDING.md) for the explicit external-wave-pack build option.
 
 

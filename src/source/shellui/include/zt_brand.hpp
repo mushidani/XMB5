@@ -13,7 +13,7 @@ keep the author attribution).  */
 
 #define ZT_NAME "XMB5"
 #define ZT_AUTHOR "mushidani - based on ZhiThemes by Zhi"   /* keep the original author attribution (GPL-3.0 section 7(b)) */
-#define ZT_VERSION "1.0-beta-nick.2"
+#define ZT_VERSION "1.0-beta-nick.3"
 #define ZT_BUILD 451
 #define ZT_STR2(x) #x
 #define ZT_STR(x) ZT_STR2(x)

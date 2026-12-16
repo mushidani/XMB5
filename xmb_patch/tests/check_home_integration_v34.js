@@ -610,6 +610,14 @@ const suite = `
   assert.deepEqual(test.nativeModel().opt[1].items.map(o=>o.n), ['Game','New Column']);
   test.state.optionsSub.cursor = 0; test.select();
   assert.equal(test.items()[0].kind, 'none', 'the column is empty again');
+  assert.equal(test.items()[0].name, 'Nothing here yet.', 'empty columns use neutral wording for future content');
+  assert.equal(test.items()[0].iconAsset, 'xmbweb_xmb_icon_psn', 'empty column keeps its chosen icon');
+  assert(!test.items()[0].subtitle, 'empty columns do not show Game-specific instructions');
+  { const category = test.state.category, priorLaunch = test.state.onLaunch; let launched = false;
+    test.state.onLaunch = () => { launched = true; };
+    test.select();
+    assert(!launched && test.state.category === category && !test.state.webStack.length, 'confirm on an empty column stays in place without launching content');
+    test.state.onLaunch = priorLaunch; }
   test.state.category = test.gameCat();
   assert(test.items().some(i=>i.id===cg.id), 'the game is back in Game');
   // Return to the same column by ID for the delete test.

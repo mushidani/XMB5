@@ -13520,7 +13520,7 @@ var ztXmbNative = (() => {
     if (hit && hit.games === games) return hit.items;
     var items = c ? games.filter(function (g) { return g.kind === 'game' && c.ids.indexOf(g.id) >= 0; }) : [];
     if (c && (c.sort || 'az') !== (xmbHome.gameSort || 'az')) xmbGamesSort(items, c.sort || 'az');   /* V76: the column's own sort */
-    if (!items.length) items = [{name:'No games yet', kind:'none', iconAsset:'xmbweb_xmb_icon_062', subtitle:'Triangle on a game in Game > Move to Column', ns:true}];
+    if (!items.length) items = [{name:'Nothing here yet.', kind:'none', iconAsset:c && c.icon || 'xmbweb_xmb_icon_062', ns:true}];
     xmbColumnItemsCache[key] = {games:games, items:items};
     return items;
   }
