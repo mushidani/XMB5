@@ -1,0 +1,14 @@
+[
+  {
+    "id": "ps3_store",
+    "name": "PlayStation Store",
+    "icon": "xmbweb_playstation_store",
+    "ids": []
+  },
+  {
+    "id": "ps3_friends",
+    "name": "Friends",
+    "icon": "xmbweb_xmb_icon_007",
+    "ids": []
+  }
+]
