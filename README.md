@@ -14,6 +14,17 @@ Revision `1.0-beta-nick.3` shows **Nothing here yet.** with the configured icon 
 
 The stock focus outline follows XMB visibility through the existing UI callbacks even when the optional tick callback is unavailable. Hiding it in XMB and restoring selection in native Settings and Control Center were verified on firmware 12.70. See [Building](docs/BUILDING.md) for the explicit external-wave-pack build option.
 
+## Optional PS3-style dashboard layout
+
+The [optional layout](examples/ps3-dashboard/PS5XMB_columns.json) puts **PlayStation Store** and **Friends** after **Network**. It uses the existing shopping bag and Friends icons. Both columns start empty. Store groups apps you choose, and Friends is a placeholder without account or social features.
+
+- **Fresh layout** — If you have no saved columns or custom category order, copy the example to `/user/data/XMB5/PS5XMB_columns.json` and reopen XMB5.
+- **Existing layout** — Keep your saved files. Under **Game**, use **Triangle → New Column** to add any missing sections. Use **Column Icon** and **Move Column Left/Right** to set their icons and positions.
+
+On an installed app, choose **Triangle → Move to Column → PlayStation Store**. The example leaves Game folders and app assignments alone. You can still use **New Folder** and **Add to Folder** under Game.
+
+Keep theme packages, artwork, rendered media and personal configurations outside the repository. The example contains only names, icon references and empty lists. Run `node xmb_patch/tests/check_ps3_dashboard_layout.js` to check the layout locally.
+
 
 <p align="center">
   <b>The classic PlayStation 3 experience, reimagined for PlayStation 5.</b>

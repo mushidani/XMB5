@@ -49,6 +49,22 @@ PUBLIC_BUILD_REVIEW.txt
 *.mp3
 *.s16le
 
+# Private PS3 theme packages, extracted assets and local exports
+*.[Pp]3[Tt]
+*.[Rr][Aa][Ff]
+*.[Gg][Ii][Mm]
+*.[Gg][Tt][Ff]
+*.blob
+[Tt]hemes/
+assets-export/
+**/assets/icons/icon_*.png
+**/assets/wallpaper*.jpg
+
+# Keep real dashboard configurations out of the portable examples
+PS5XMB_*.json
+PS5XMB_settings.txt
+!/examples/ps3-dashboard/PS5XMB_columns.json
+
 # Generated embedded media
 src/source/shellui/src/zt_xmb_embedded_media.s
 src/source/shellui/include/zt_xmb_media_config.hpp
