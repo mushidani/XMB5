@@ -382,7 +382,7 @@ const suite = `
     test.state.category=categoryIndex('settings'); test.state.cursor[categoryIndex('settings')]=1; test.select();
     assert.deepEqual(test.items().map(i=>i.name), ['Theme','Colour','Day/Night']);
     test.state.webStack[0].cursor=0; test.select();
-    assert.deepEqual(test.items().map(i=>i.name), ['Classic','PlayStation 20th Anniversary']);
+    assert.deepEqual(test.items().map(i=>i.name), ['Classic','PlayStation 20th Anniversary','Warhawk Dynamic']);
     test.state.webStack[1].cursor=1; test.select();
     assert.equal(test.state.themeId,'ps20th');
     assert(prefCalls.some(u=>u.endsWith('key=themeId&value=ps20th')), 'selection saves through ordinary XMB preferences');
@@ -501,6 +501,80 @@ const suite = `
     Object.assign(test.state,saved); test.state.columnsVer++; test.state.foldersVer++; test.columnsApply();
   }
   test.state.category = test.gameCat();
+
+  // Warhawk uses one existing looping video player, with bounded failure fallback.
+  {
+    const videoUri='http://127.0.0.1:4445/v/XMB5_Wave_Warhawk.mp4', requests=[], oldFetch=globalThis.fetch;
+    globalThis.fetch=(u,o)=>{
+      if (String(u)!==videoUri) return oldFetch(u,o);
+      const request={options:o}; requests.push(request);
+      return {then(fn){request.resolve=fn;return {catch(fn){request.reject=fn;}};}};
+    };
+    const probes=()=>find(test.renderForTest(),n=>n.type==='Image' && String(n.props.key||'').startsWith('xmb-theme-probe-'));
+    const videoNode=()=>find(test.renderForTest(),n=>n.type && n.type.name==='XmbThemeVideo')[0];
+    const mountVideo=node=>{
+      const react=req(3), oldRef=react.useRef, oldEffect=react.useEffect, oldState=RN.AppState, effects=[];
+      let change, removed=false;
+      const state={currentState:'active',addEventListener:(event,fn)=>{change=fn;return {remove(){removed=true;}};}};
+      react.useRef=v=>({current:v}); react.useEffect=fn=>effects.push(fn); RN.AppState=state;
+      let child;
+      try { child=node.type(node.props); } finally {react.useRef=oldRef;react.useEffect=oldEffect;RN.AppState=oldState;}
+      const start=timers.length, cleanup=effects[0]();
+      return {child,cleanup,change:s=>change(s),removed:()=>removed,deadline:timers.slice(start).find(t=>t.delay===15000)};
+    };
+    try {
+      test.state.webStack=[]; test.state.category=categoryIndex('settings'); test.state.cursor[categoryIndex('settings')]=1; test.select();
+      test.state.webStack[0].cursor=0; test.select(); test.state.webStack[1].cursor=2; test.select();
+      assert.equal(test.state.themeId,'warhawk'); assert(prefCalls.some(u=>u.endsWith('key=themeId&value=warhawk')));
+      const icons=probes(); assert.equal(icons.length,8);
+      icons.forEach(n=>n.props.source.uri.endsWith('/icon_music.png') ? n.props.onError() : n.props.onLoad());
+      assert(!test.state.themeReady,'icons alone cannot activate a missing or unverified video');
+      assert.equal(requests.length,1); assert.equal(requests[0].options.headers.Range,'bytes=0-0');
+      requests[0].resolve({status:206}); assert(test.state.themeReady && !test.state.themeFailed);
+      assert.equal(test.selected().name,'Warhawk Dynamic');
+      assert.equal(test.selected().subtitle,'Aircraft over shifting skies, with original Warhawk icons.');
+      const model=test.nativeModel();
+      assert.equal(model.cats[categoryIndex('game')].asset,'file:///user/data/XMB5/Themes/Warhawk/assets/icons/icon_game.png');
+      assert.equal(model.cats[categoryIndex('music')].asset,'xmbweb_xmb_icon_003','one absent theme icon falls back individually');
+      const chosen=videoNode(); assert(chosen && chosen.props.uri===videoUri);
+      assert(!find(test.renderForTest(),n=>n.type && n.type.name==='VideoWallpaper').length,'Classic wave does not compete with the theme player');
+      assert(!find(test.renderForTest(),n=>n.props.key==='xmb-theme-contrast').length,'anniversary scrim is not applied to Warhawk');
+      test.state.introState='playing'; test.state.introT0=Date.now();
+      assert(!videoNode(),'boot intro owns the single player until its reveal');
+      test.state.introState='revealing'; test.state.introWaveUp=false;
+      const introVideo=mountVideo(videoNode());
+      assert.equal(introVideo.child.type.name,'VideoWallpaper'); assert.equal(introVideo.child.props.sound,false);
+      introVideo.child.props.onPlaying(); introVideo.deadline.cb();
+      assert(test.state.introWaveUp && !test.state.themeFailed,'real video start releases the intro and cancels failure timeout');
+      introVideo.cleanup(); assert(introVideo.removed()); test.introFinish('Warhawk test');
+      const leavingForViewer=mountVideo(videoNode());
+      test.videosApply(JSON.stringify([{i:7,n:'theme-viewer-test.mp4',s:4096}]));
+      test.state.webStack=[]; test.state.category=categoryIndex('video'); test.state.cursor[categoryIndex('video')]=0;
+      test.select(); test.select(); assert(test.state.viewer);
+      assert(!videoNode(),'capture viewer unmounts the theme player');
+      leavingForViewer.cleanup(); leavingForViewer.deadline.cb();
+      assert(!test.state.themeFailed,'viewer unmount cancels a pending startup deadline');
+      assert.equal(find(test.renderForTest(),n=>n.type && n.type.name==='VideoWallpaper' && String(n.props.uri).includes('/c/')).length,1);
+      const capture=test.selected().vi; test.back();
+      assert(videoNode() && test.selected().vi===capture,'return from capture resumes Warhawk and preserves selection');
+      const stalled=mountVideo(videoNode());
+      stalled.change('background'); stalled.deadline.cb();
+      assert(!test.state.themeFailed,'background pauses the startup deadline, including an already queued callback');
+      const resumedAt=timers.length; stalled.change('active');
+      timers.slice(resumedAt).find(t=>t.delay===15000).cb();
+      assert(test.state.themeFailed && test.state.themeId==='warhawk','a video that never starts falls back while retaining the saved choice');
+      stalled.cleanup(); stalled.child.props.onPlaying();
+      assert(!videoNode() && find(test.renderForTest(),n=>n.type && n.type.name==='VideoWallpaper' && String(n.props.uri).includes('/v/')).length);
+      test.prefsApply('themeId=warhawk\\n'); probes().forEach(n=>n.props.onLoad());
+      requests[requests.length-1].resolve({status:404});
+      assert(test.state.themeFailed && !test.state.themeReady,'missing video keeps the Classic wave');
+      test.prefsApply('themeId=warhawk\\n'); const lateIcons=probes(), lateRequest=requests[requests.length-1];
+      test.prefsApply('themeId=classic\\n'); lateRequest.resolve({status:206}); lateIcons.forEach(n=>n.props.onLoad());
+      assert.equal(test.state.themeId,'classic'); assert(!test.state.themeReady && !test.state.themeFailed,'stale video/image checks cannot reactivate a previous theme');
+    } finally { globalThis.fetch=oldFetch; }
+    test.videosApply('[]');
+    test.state.webStack=[]; test.state.category=test.gameCat();
+  }
 
   // ---- submenu: Right/X enters xmb-web children, Left/Circle leaves; the renderer shows the child column
   test.state.category = categoryIndex('settings'); test.state.cursor[categoryIndex('settings')]=0;
